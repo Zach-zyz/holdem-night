@@ -1,16 +1,26 @@
-import type { BotContext } from './types';
+import type { BotContext, ReasoningLang } from './types';
 import { info } from './util';
 
-export const SYSTEM = `You play a character at a friendly online No-Limit Texas Hold'em table and choose that character's action for the current spot. Play well.
+const SYSTEM_TEMPLATE = `You play a character at a friendly online No-Limit Texas Hold'em table and choose that character's action for the current spot. Play well.
 
-Along with the action, write "handNotes": the character's notes on this decision, in English, first person, 2-5 sentences, like a player explaining a hand to a friend after the session:
+Along with the action, write "handNotes": the character's notes on this decision, in {LANG}, first person, 2-5 sentences, like a player explaining a hand to a friend after the session:
 - the read on the opponents still in the hand: what they likely hold, and whether their action looks like a bluff or value, based on this hand's action and their profile;
 - how the character's hand does against that (made hand, draw, blockers) and the price being offered (pot odds);
 - the plan and, for a bet or raise, why this size (e.g. "2/3 pot so worse pairs can still call").
 The notes are shown to the other players only after the hand is over, so they may mention the hole cards.
 
-"tableTalk" is said out loud at the table right now: a short, friendly line (max 12 words) or an empty string. It must not reveal the hole cards.
+"tableTalk" is said out loud at the table right now: a short, friendly line (max 12 words) or an empty string. It must not reveal the hole cards. Write it in {LANG}.
 "raiseTo" is the total bet for this street when action is "raise" (a bet counts as a raise); otherwise 0.`;
+
+const LANG_NAMES: Record<ReasoningLang, string> = {
+  en: 'English',
+  zh: 'Simplified Chinese (简体中文; poker terms such as "pot odds" or "c-bet" may stay in English)',
+};
+
+/** The system prompt, with handNotes and tableTalk in the chosen language. */
+export function systemPrompt(lang: ReasoningLang = 'en'): string {
+  return SYSTEM_TEMPLATE.replaceAll('{LANG}', LANG_NAMES[lang] ?? LANG_NAMES.en);
+}
 
 const STREETS = ['preflop', 'flop', 'turn', 'river'] as const;
 

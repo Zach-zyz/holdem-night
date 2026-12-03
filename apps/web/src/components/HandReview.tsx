@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { motion } from 'framer-motion';
 import type { HandReview as Review, HandThought } from '@poker/engine';
 import { api } from '../net/socket';
@@ -15,7 +15,7 @@ const STREETS = [
  * Replay of a finished hand: every action street by street, with each Claude bot's private
  * reasoning shown next to the decision it led to. Only finished hands can be opened.
  */
-export function HandReview({ hands, start, onClose }: { hands: number[]; start: number; onClose: () => void }) {
+export function HandReview({ hands, start, onClose, footer }: { hands: number[]; start: number; onClose: () => void; footer?: ReactNode }) {
   const [n, setN] = useState(start);
   const [review, setReview] = useState<Review | null>(null);
   const [error, setError] = useState('');
@@ -54,6 +54,7 @@ export function HandReview({ hands, start, onClose }: { hands: number[]; start: 
         {error && <div className="error">{error}</div>}
         {!review && !error && <div className="muted">Loading…</div>}
         {review && review.handNumber === n && <ReviewBody review={review} />}
+        {footer && <div className="review-foot">{footer}</div>}
       </motion.div>
     </motion.div>
   );

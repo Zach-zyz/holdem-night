@@ -86,6 +86,12 @@ export interface RoomExtra {
   endVoters: string[];
   /** Finished hands that have Claude reasoning to review (fetch them with `handReview`). */
   reviewHands: number[];
+  /** Between hands: who has clicked "Next hand", whose click is needed, and when it deals anyway. */
+  nextReady: string[];
+  nextVoters: string[];
+  nextDeadline: number | null;
+  /** Language Claude writes its hand notes in. */
+  reasoningLang: 'en' | 'zh';
   /** Chips bought during a hand, added to the stack when the next hand starts, by id. */
   pendingBuyIns: Record<string, number>;
   /** Total chips each player has bought (starting stack + rebuys), by id. */

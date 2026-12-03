@@ -23,7 +23,11 @@ export interface BotContext {
   profileOf?: (id: string) => OpponentProfile | null;
   /** Whether a seat belongs to a human player. */
   isHuman?: (id: string) => boolean;
+  /** Language for Claude's hand notes and table talk. Default English. */
+  lang?: ReasoningLang;
 }
+
+export type ReasoningLang = 'en' | 'zh';
 
 export interface Bot {
   decide(ctx: BotContext): Promise<BotDecision> | BotDecision;

@@ -1,6 +1,7 @@
 {
   "version": "0.0.1",
   "configurations": [
-    { "name": "poker", "runtimeExecutable": "npm", "runtimeArgs": ["run", "dev"], "port": 5173 }
+    { "name": "poker", "runtimeExecutable": "npm", "runtimeArgs": ["run", "dev"], "port": 5173 },
+    { "name": "poker-mock", "runtimeExecutable": "env", "runtimeArgs": ["LLM_PROVIDER=mock", "npm", "run", "dev"], "port": 5173 }
   ]
 }

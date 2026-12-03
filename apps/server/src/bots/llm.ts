@@ -1,7 +1,7 @@
 import type { Bot, BotContext, BotDecision } from './types';
 import { info, passive, raiseTo } from './util';
 import { mediumBot } from './medium';
-import { SYSTEM, DECISION_SCHEMA, describe, isRawDecision } from './prompt';
+import { systemPrompt, DECISION_SCHEMA, describe, isRawDecision } from './prompt';
 import { apiModel, apiKeyConfigured, askApi } from './providers/api';
 import { subscriptionModel, askSubscription, checkSubscription, subscriptionStatus } from './providers/subscription';
 
@@ -49,12 +49,26 @@ function label(ctx: BotContext, d: BotDecision) {
   return a.type[0].toUpperCase() + a.type.slice(1);
 }
 
+const ZH_WHY: Record<string, string> = {
+  'Claude is not logged in on the server': '服务器上的 Claude 未登录',
+  "Claude isn't available": 'Claude 不可用',
+  'Claude gave an unreadable answer': 'Claude 的回答无法解析',
+  "Claude didn't answer in time": 'Claude 没能及时回答',
+  'Claude declined this one': 'Claude 拒绝了这一手',
+  'Claude ran into an error': 'Claude 出错了',
+};
+
 /** Claude-powered bot with private reasoning. Falls back to the medium bot on any problem. */
 export const llmBot: Bot = {
   async decide(ctx: BotContext): Promise<BotDecision> {
+    const zh = ctx.lang === 'zh';
     const fallback = (why: string): BotDecision => {
       const d = mediumBot.decide(ctx) as BotDecision;
-      return { ...d, fallback: true, thoughts: `(${why} — played by instinct: ${label(ctx, d).toLowerCase()}.)` };
+      return {
+        ...d,
+        fallback: true,
+        thoughts: zh ? `（${ZH_WHY[why] ?? why}——凭直觉行动：${label(ctx, d)}。）` : `(${why} — played by instinct: ${label(ctx, d).toLowerCase()}.)`,
+      };
     };
     const status = llmStatus();
     if (!status.available) return fallback(status.state === 'needs-login' ? 'Claude is not logged in on the server' : "Claude isn't available");
@@ -63,15 +77,18 @@ export const llmBot: Bot = {
       const { legal, pot } = info(ctx);
       return {
         ...d,
-        thoughts: `[mock] Pot is ${pot}, ${legal.callAmount ? `${legal.callAmount} to call` : 'checked to me'}. My read: nobody has shown real strength yet, so I'll ${label(ctx, d).toLowerCase()}.`,
+        thoughts: zh
+          ? `[mock] 底池 ${pot}，${legal.callAmount ? `需要跟注 ${legal.callAmount}` : '前面都过牌了'}。我的判断：目前还没人表现出真正的强牌，所以我选择 ${label(ctx, d)}。`
+          : `[mock] Pot is ${pot}, ${legal.callAmount ? `${legal.callAmount} to call` : 'checked to me'}. My read: nobody has shown real strength yet, so I'll ${label(ctx, d).toLowerCase()}.`,
       };
     }
     try {
       const prompt = describe(ctx);
+      const system = systemPrompt(ctx.lang);
       const raw =
         status.provider === 'api-key'
-          ? await askApi({ system: SYSTEM, prompt, timeoutMs: timeoutMs() })
-          : await askSubscription({ system: SYSTEM, prompt, schema: DECISION_SCHEMA, timeoutMs: timeoutMs() });
+          ? await askApi({ system, prompt, timeoutMs: timeoutMs() })
+          : await askSubscription({ system, prompt, schema: DECISION_SCHEMA, timeoutMs: timeoutMs() });
       if (!isRawDecision(raw)) return fallback('Claude gave an unreadable answer');
       const { legal, bb } = info(ctx);
       const chat = raw.tableTalk?.trim().slice(0, 80) || undefined;

@@ -101,6 +101,8 @@ export function ActionBar({ view, onBuyIn }: { view: TableView; onBuyIn: () => v
 
   if (!me) return <div className="action-bar muted">Spectating</div>;
 
+  if (view.phase === 'complete' && view.nextVoters.includes(me.id)) return <NextHandBar view={view} />;
+
   if (me.stack === 0 && (!me.inHand || me.folded)) {
     return (
       <div className="action-bar">
@@ -113,7 +115,7 @@ export function ActionBar({ view, onBuyIn }: { view: TableView; onBuyIn: () => v
   if (!legal) {
     const actor = view.toAct >= 0 ? view.seats[view.toAct] : null;
     let msg = '';
-    if (view.phase === 'complete') msg = 'Next hand coming up…';
+    if (view.phase === 'complete') msg = view.nextVoters.length ? 'Waiting for players to start the next hand…' : 'Next hand coming up…';
     else if (me.folded) msg = actor ? `You folded — ${actor.name} to act` : 'You folded';
     else if (actor) msg = actor.isBot ? `${actor.name} is thinking…` : `Waiting for ${actor.name}…`;
     else if (view.phase !== 'idle') msg = 'Dealing…';
@@ -191,6 +193,58 @@ export function ActionBar({ view, onBuyIn }: { view: TableView; onBuyIn: () => v
         )}
       </div>
       <div className={`small hint ${error ? 'error' : 'muted'}`}>{error || intent.hint || '\u00a0'}</div>
+    </div>
+  );
+}
+
+/** Between hands: the player decides when the next one is dealt. */
+export function NextHandBar({ view }: { view: TableView }) {
+  const me = view.seats[view.mySeat]!;
+  const ready = view.nextReady.includes(me.id);
+  const [now, setNow] = useState(Date.now());
+  const [error, setError] = useState('');
+  useEffect(() => {
+    if (view.nextDeadline === null) return;
+    const t = setInterval(() => setNow(Date.now()), 250);
+    return () => clearInterval(t);
+  }, [view.nextDeadline]);
+  const go = async () => {
+    if (ready) return;
+    const r = await api.nextHand();
+    if (!r.ok) setError(r.error ?? 'Could not start the next hand');
+  };
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const t = (e.target as HTMLElement).tagName;
+      if (t === 'INPUT' || t === 'BUTTON' && e.key === 'Enter') return;
+      if (e.key === 'Enter' || e.key.toLowerCase() === 'n') go();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
+  const others = view.nextVoters.filter((id) => id !== me.id);
+  const waitingOn = others.filter((id) => !view.nextReady.includes(id)).map((id) => view.seats.find((s) => s?.id === id)?.name).filter(Boolean);
+  const secs = view.nextDeadline !== null ? Math.max(0, Math.ceil((view.nextDeadline - now) / 1000)) : null;
+  return (
+    <div className="action-bar next-bar">
+      {ready ? (
+        <span className="muted">
+          Ready ✓ {waitingOn.length > 0 && <>Waiting for <b>{waitingOn.join(', ')}</b></>}
+          {secs !== null && <> · dealing in {secs}s</>}
+        </span>
+      ) : (
+        <>
+          {others.length > 0 && view.nextReady.length > 0 && (
+            <span className="muted small">
+              {view.nextReady.length} of {view.nextVoters.length} ready{secs !== null && <> · dealing in {secs}s</>}
+            </span>
+          )}
+          <motion.button className="btn primary big next-btn" onClick={go} initial={{ scale: 0.9, opacity: 0 }} animate={{ scale: 1, opacity: 1 }}>
+            Next hand ▶ <kbd>N</kbd>
+          </motion.button>
+        </>
+      )}
+      {error && <span className="error">{error}</span>}
     </div>
   );
 }

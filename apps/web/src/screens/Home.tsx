@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { motion } from 'framer-motion';
-import { api } from '../net/socket';
+import { api, reasoningLangPref } from '../net/socket';
 import { useName } from '../useName';
 import { Card } from '../components/Card';
 
@@ -19,7 +19,7 @@ export function Home({ onPlayAi, onEntered }: { onPlayAi: () => void; onEntered:
   const host = async () => {
     if (needName()) return;
     setBusy(true);
-    const res = await api.createRoom({ name, mode: 'human' });
+    const res = await api.createRoom({ name, mode: 'human', reasoningLang: reasoningLangPref.get() });
     setBusy(false);
     if (res.ok) onEntered(res.code!, res.playerId!);
     else setError(res.error ?? 'Could not create room');

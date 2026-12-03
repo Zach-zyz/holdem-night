@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
 import type { Difficulty } from '@poker/engine';
-import { api, type Stakes } from '../net/socket';
+import { api, reasoningLangPref, type ReasoningLang, type Stakes } from '../net/socket';
 import { StakesPicker, defaultStakes, stakesError } from '../components/StakesPicker';
 import { useName } from '../useName';
 
@@ -35,6 +35,7 @@ export function AiSetup({ onBack, onEntered }: { onBack: () => void; onEntered: 
   const [name] = useName();
   const [bots, setBots] = useState(3);
   const [difficulty, setDifficulty] = useState<Difficulty>('medium');
+  const [lang, setLang] = useState<ReasoningLang>(reasoningLangPref.get());
   const [stakes, setStakes] = useState<Stakes>(() => {
     try { return JSON.parse(localStorage.getItem('poker.stakes') || '') as Stakes; } catch { return defaultStakes(); }
   });
@@ -58,7 +59,8 @@ export function AiSetup({ onBack, onEntered }: { onBack: () => void; onEntered: 
     if (err) { setError(err); return; }
     localStorage.setItem('poker.stakes', JSON.stringify(stakes));
     setBusy(true);
-    const res = await api.createRoom({ name, mode: 'ai', bots, difficulty, ...stakes });
+    reasoningLangPref.set(lang);
+    const res = await api.createRoom({ name, mode: 'ai', bots, difficulty, reasoningLang: lang, ...stakes });
     setBusy(false);
     if (res.ok) onEntered(res.code!, res.playerId!);
     else setError(res.error ?? 'Could not start game');
@@ -107,6 +109,16 @@ export function AiSetup({ onBack, onEntered }: { onBack: () => void; onEntered: 
               {rechecking ? 'Checking…' : "I've logged in — check again"}
             </button>
           </div>
+        )}
+
+        {difficulty === 'llm' && (
+          <>
+            <div className="section-label">Claude's reasoning language</div>
+            <div className="segmented">
+              <button className={lang === 'en' ? 'on' : ''} onClick={() => setLang('en')}>English</button>
+              <button className={lang === 'zh' ? 'on' : ''} onClick={() => setLang('zh')}>中文</button>
+            </div>
+          </>
         )}
 
         <StakesPicker value={stakes} onChange={(s) => { setStakes(s); setError(''); }} />

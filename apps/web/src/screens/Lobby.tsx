@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import type { Difficulty, TableView } from '@poker/engine';
-import { api, type Stakes } from '../net/socket';
+import { api, reasoningLangPref, type Stakes } from '../net/socket';
 import { StakesPicker, stakesError } from '../components/StakesPicker';
 
 export function Lobby({ view, onLeave }: { view: TableView; onLeave: () => void }) {
@@ -88,6 +88,19 @@ export function Lobby({ view, onLeave }: { view: TableView; onLeave: () => void 
             <div><span className="muted small">Starting chips</span><b>{view.startingStack.toLocaleString()}</b></div>
             <div><span className="muted small">Blinds</span><b>{view.smallBlind.toLocaleString()} / {view.bigBlind.toLocaleString()}</b></div>
           </div>
+        )}
+
+        {players.some((p) => p!.isBot && p!.difficulty === 'llm') && (
+          <>
+            <div className="section-label">Claude's reasoning language</div>
+            <div className="segmented">
+              {(['en', 'zh'] as const).map((l) => (
+                <button key={l} className={view.reasoningLang === l ? 'on' : ''} disabled={!isHost} onClick={() => { reasoningLangPref.set(l); run(api.setReasoningLang(l)); }}>
+                  {l === 'en' ? 'English' : '中文'}
+                </button>
+              ))}
+            </div>
+          </>
         )}
 
         {isHost ? (

@@ -6,7 +6,7 @@ import { Card } from '../components/Card';
 import { formatChips } from '../components/Chips';
 import { ChipPile, playerStacks, tableDenoms } from '../components/Chip';
 import { ActionBar } from '../components/ActionBar';
-import { api } from '../net/socket';
+import { api, reasoningLangPref, type ReasoningLang } from '../net/socket';
 import { sound } from '../sound';
 import { BuyInModal } from '../components/BuyInModal';
 import { HandReview } from '../components/HandReview';
@@ -171,6 +171,22 @@ export function Table({ view, onLeave }: { view: TableView; onLeave: () => void 
   const winningCards = result?.showdown ? result.winners.flatMap((w) => w.cards) : [];
   const handNames = new Map(result?.hands.map((h) => [h.seat, h.handName]) ?? []);
 
+  // What a bet in front of a player is: a blind, a call, a bet/raise or an all-in.
+  const betKind = (s: NonNullable<TableView['seats'][number]>, i: number) => {
+    if (s.allIn) return 'allin';
+    const a = s.lastAction;
+    if (a === 'Bet') return 'bet';
+    if (a === 'Raise') return 'raise';
+    if (a === 'Call') return 'call';
+    return view.phase === 'preflop' && (i === view.sbSeat || i === view.bbSeat) ? 'blind' : 'call';
+  };
+  const betVerb = (s: NonNullable<TableView['seats'][number]>, i: number) => {
+    const k = betKind(s, i);
+    if (k === 'allin') return 'All-in';
+    if (k === 'blind') return i === view.sbSeat ? 'SB' : 'BB';
+    return k === 'bet' ? 'Bet' : k === 'raise' ? 'Raise' : 'Call';
+  };
+
   // Order seats from small blind for staggered dealing.
   const dealOrder = (seat: number) => ((seat - view.sbSeat + n) % n);
 
@@ -189,6 +205,35 @@ export function Table({ view, onLeave }: { view: TableView; onLeave: () => void 
   const [confirmEnd, setConfirmEnd] = useState(false);
   const [reviewing, setReviewing] = useState<number | null>(null);
   const lastReview = view.reviewHands.length ? view.reviewHands[view.reviewHands.length - 1] : null;
+  // When a hand with Claude's reasoning ends, open the review straight away (once per hand).
+  const autoOpened = useRef(0);
+  useEffect(() => {
+    if (view.phase !== 'complete' || !view.reviewHands.includes(view.handNumber)) return;
+    if (autoOpened.current === view.handNumber) return;
+    autoOpened.current = view.handNumber;
+    const t = setTimeout(() => setReviewing(view.handNumber), 1400); // let the pot reach the winner first
+    return () => clearTimeout(t);
+  }, [view.phase, view.handNumber, view.reviewHands]);
+  // A new hand closes a review that was opened automatically.
+  useEffect(() => { if (view.phase !== 'complete') setReviewing((r) => (r !== null && r === autoOpened.current ? null : r)); }, [view.phase]);
+  const canNext = view.phase === 'complete' && !!me && view.nextVoters.includes(me.id);
+  const iReady = !!me && view.nextReady.includes(me.id);
+
+  // Settings menu: the language Claude writes its reasoning in.
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const settingsRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!settingsOpen) return;
+    const close = (e: Event) => {
+      if (e instanceof KeyboardEvent ? e.key === 'Escape' : !settingsRef.current?.contains(e.target as Node)) setSettingsOpen(false);
+    };
+    document.addEventListener('pointerdown', close);
+    document.addEventListener('keydown', close);
+    return () => { document.removeEventListener('pointerdown', close); document.removeEventListener('keydown', close); };
+  }, [settingsOpen]);
+  const hasClaude = view.seats.some((s) => s?.isBot && s.difficulty === 'llm');
+  const canSetLang = view.mode === 'ai' || view.hostId === myId;
+  const setLang = (l: ReasoningLang) => { reasoningLangPref.set(l); api.setReasoningLang(l); };
   const voterNames = view.endVotes.map((id) => view.seats.find((s) => s?.id === id)?.name).filter(Boolean);
   const onEndClick = () => {
     if (view.mode === 'ai') setConfirmEnd(true);
@@ -216,6 +261,26 @@ export function Table({ view, onLeave }: { view: TableView; onLeave: () => void 
             >
               🧠 <span className="label">Review #{lastReview}</span>
             </motion.button>
+          )}
+          {hasClaude && (
+            <div className="settings-wrap" ref={settingsRef}>
+              <button className="btn small ghost" onClick={() => setSettingsOpen((o) => !o)} title="Settings" aria-expanded={settingsOpen}>⚙</button>
+              <AnimatePresence>
+                {settingsOpen && (
+                  <motion.div className="settings-menu" initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }}>
+                    <div className="section-label">Claude's reasoning language</div>
+                    <div className="segmented">
+                      {(['en', 'zh'] as const).map((l) => (
+                        <button key={l} className={view.reasoningLang === l ? 'on' : ''} disabled={!canSetLang} onClick={() => setLang(l)}>
+                          {l === 'en' ? 'English' : '中文'}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="muted small">{canSetLang ? 'Applies from Claude’s next decision.' : 'Only the host can change this.'}</div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
           )}
           {me && view.started && (
             <button className="btn small ghost buy-btn" onClick={() => setBuyInOpen(true)} title="Buy more chips">+ Chips</button>
@@ -305,9 +370,10 @@ export function Table({ view, onLeave }: { view: TableView; onLeave: () => void 
                   animate={{ opacity: 1, scale: 1 }}
                   transition={{ delay: 0.35 }}
                 >
-                  <ChipPile amount={s.bet} denoms={denoms} perStack={10} maxStacks={5} />
-                  <motion.span className="amount" key={s.bet} initial={{ y: -4, opacity: 0 }} animate={{ y: 0, opacity: 1 }} transition={{ delay: 0.35 }}>
-                    {formatChips(s.bet)}
+                  <ChipPile amount={s.bet} denoms={denoms} perStack={10} maxStacks={4} />
+                  <motion.span className={`bet-tag ${betKind(s, i)}`} key={s.bet} initial={{ y: -4, opacity: 0 }} animate={{ y: 0, opacity: 1 }} transition={{ delay: 0.35 }}>
+                    <span className="verb">{betVerb(s, i)}</span>
+                    <span className="sum">{formatChips(s.bet)}</span>
                   </motion.span>
                 </motion.div>
               );
@@ -438,7 +504,19 @@ export function Table({ view, onLeave }: { view: TableView; onLeave: () => void 
       <ActionBar view={view} onBuyIn={() => setBuyInDismissed(false)} />
 
       <AnimatePresence>
-        {reviewing !== null && <HandReview key="review" hands={view.reviewHands} start={reviewing} onClose={() => setReviewing(null)} />}
+        {reviewing !== null && (
+          <HandReview
+            key="review"
+            hands={view.reviewHands}
+            start={reviewing}
+            onClose={() => setReviewing(null)}
+            footer={canNext && (
+              <button className="btn primary" disabled={iReady} onClick={() => { setReviewing(null); api.nextHand(); }}>
+                {iReady ? 'Ready ✓ — waiting for others' : 'Next hand ▶'}
+              </button>
+            )}
+          />
+        )}
         {showBuyIn && <BuyInModal key="buyin" view={view} broke={broke} onClose={() => { setBuyInOpen(false); if (broke) setBuyInDismissed(true); }} />}
         {confirmEnd && (
           <motion.div className="overlay" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>

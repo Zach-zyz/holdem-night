@@ -26,7 +26,7 @@ function call(event: string, payload: unknown = {}): Promise<AckRes> {
 }
 
 export const api = {
-  createRoom: (o: { name: string; mode: 'ai' | 'human'; bots?: number; difficulty?: Difficulty } & Partial<Stakes>) =>
+  createRoom: (o: { name: string; mode: 'ai' | 'human'; bots?: number; difficulty?: Difficulty; reasoningLang?: ReasoningLang } & Partial<Stakes>) =>
     call('createRoom', o),
   updateSettings: (s: Stakes) => call('updateSettings', s),
   voteEnd: (want: boolean) => call('voteEnd', { want }),
@@ -37,7 +37,17 @@ export const api = {
   act: (a: Action) => call('action', a),
   rebuy: (amount: number) => call('rebuy', { amount }),
   handReview: (handNumber: number) => call('handReview', { handNumber }),
+  nextHand: () => call('nextHand'),
+  setReasoningLang: (lang: ReasoningLang) => call('setReasoningLang', { lang }),
   leave: () => call('leaveRoom'),
+};
+
+export type ReasoningLang = 'en' | 'zh';
+const LANG_KEY = 'poker.reasoningLang';
+/** The player's preferred language for Claude's reasoning, remembered between games. */
+export const reasoningLangPref = {
+  get: (): ReasoningLang => (localStorage.getItem(LANG_KEY) === 'zh' ? 'zh' : 'en'),
+  set: (l: ReasoningLang) => localStorage.setItem(LANG_KEY, l),
 };
 
 const SESSION_KEY = 'poker.session';

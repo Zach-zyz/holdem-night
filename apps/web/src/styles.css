@@ -235,15 +235,34 @@ input:focus, select:focus { border-color: var(--gold); }
 .player-chips { z-index: 4; }
 .flight { z-index: 20; }
 .amount { background: rgba(0, 0, 0, 0.55); padding: 0.1rem 0.5rem; border-radius: 999px; white-space: nowrap; }
-.pot-amount { color: var(--gold); font-size: 0.95rem; }
+.pot-amount { color: var(--gold); font-size: 1.1rem; padding: 0.15rem 0.7rem; background: rgba(0, 0, 0, 0.65); border: 1px solid rgba(233, 183, 64, 0.5); }
+/* A bet in front of a player: what they did and how much, readable at a glance. */
+.bet-tag {
+  display: flex; align-items: center; gap: 0.35rem; white-space: nowrap;
+  background: rgba(10, 14, 12, 0.88); border: 1.5px solid rgba(255, 255, 255, 0.25);
+  border-radius: 999px; padding: 0.12rem 0.6rem 0.12rem 0.2rem;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.45);
+}
+.bet-tag .verb {
+  font-size: 0.62rem; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase;
+  padding: 0.08rem 0.4rem; border-radius: 999px; background: #3a5a7a; color: #fff;
+}
+.bet-tag .sum { font-size: 1.05rem; font-weight: 800; color: #fff; }
+.bet-tag.raise, .bet-tag.bet { border-color: var(--gold); }
+.bet-tag.raise .verb, .bet-tag.bet .verb { background: #b8860b; }
+.bet-tag.raise .sum, .bet-tag.bet .sum { color: var(--gold); }
+.bet-tag.allin { border-color: #e2553f; }
+.bet-tag.allin .verb { background: #c0392b; }
+.bet-tag.allin .sum { color: #ff9b85; }
+.bet-tag.blind .verb { background: #555; }
 
 /* Realistic chips */
-:root { --chip-d: clamp(20px, 2.5vw, 30px); }
-.table-area.crowded { --chip-d: clamp(15px, 1.9vw, 24px); }
+:root { --chip-d: clamp(24px, 3vw, 38px); }
+.table-area.crowded { --chip-d: clamp(19px, 2.3vw, 30px); }
 .table-area.crowded .seat:not(.me) .plate { transform: scale(0.88); }
 .chip-pile { display: flex; align-items: flex-end; gap: 1px; }
 .chip-stack-svg { width: var(--chip-d); height: auto; display: block; overflow: visible; filter: drop-shadow(0 2px 1.5px rgba(0, 0, 0, 0.5)); }
-.flight .chip-stack-svg { --chip-d: clamp(18px, 2.2vw, 26px); }
+.flight .chip-stack-svg { --chip-d: clamp(22px, 2.7vw, 34px); }
 
 .seat { position: absolute; translate: -50% -50%; display: flex; flex-direction: column; align-items: center; z-index: 5; transition: opacity 0.3s, filter 0.3s; }
 .seat.folded .plate { opacity: 0.45; filter: grayscale(0.6); }
@@ -380,8 +399,12 @@ input:focus, select:focus { border-color: var(--gold); }
   .topbar .btn.small, .topbar .pill { padding-left: 0.5rem; padding-right: 0.5rem; font-size: 0.75rem; }
   .topbar .row.gap { gap: 0.3rem; }
   .table-screen .action-bar { min-height: 262px; }
-  :root { --chip-d: 17px; }
-  .table-area.crowded { --chip-d: 14px; }
+  :root { --chip-d: 21px; }
+  .table-area.crowded { --chip-d: 17px; }
+  .bet-tag .sum { font-size: 0.9rem; }
+  .bet-tag .verb { font-size: 0.55rem; padding: 0.05rem 0.3rem; }
+  .table-area.crowded .bet-tag .verb { display: none; }
+  .table-area.crowded .bet-tag { padding: 0.1rem 0.45rem; }
   .bet-builder { grid-template-columns: 1fr; grid-template-areas: 'area' 'tray' 'presets'; gap: 0.35rem; }
   .tray { gap: 0.3rem; padding: 0.35rem; }
   .tray-chip .chip-top { width: 42px; height: 42px; }
@@ -543,3 +566,18 @@ input.num { margin-top: 0.5rem; text-align: center; font-weight: 700; }
   .review-btn .label { display: none; }
   .thought { flex-direction: column; }
 }
+
+/* Between hands */
+.next-bar { gap: 0.8rem; flex-wrap: wrap; justify-content: center; }
+.next-btn { min-width: 220px; }
+.next-btn kbd { font-size: 0.7rem; opacity: 0.7; margin-left: 0.4rem; border: 1px solid rgba(0,0,0,0.3); border-radius: 4px; padding: 0 0.3rem; }
+.review-foot { display: flex; justify-content: center; padding-top: 0.8rem; margin-top: 0.4rem; border-top: 1px solid var(--line); position: sticky; bottom: -1px; background: inherit; }
+
+/* Table settings menu */
+.settings-wrap { position: relative; }
+.settings-menu {
+  position: absolute; right: 0; top: calc(100% + 6px); z-index: 60; width: 230px;
+  background: #16201b; border: 1px solid var(--line); border-radius: 12px; padding: 0.7rem;
+  box-shadow: 0 10px 30px rgba(0,0,0,0.5); display: flex; flex-direction: column; gap: 0.45rem;
+}
+.settings-menu .section-label { margin: 0; }

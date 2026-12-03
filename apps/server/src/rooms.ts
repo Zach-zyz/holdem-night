@@ -3,7 +3,7 @@ import type { Server } from 'socket.io';
 import { HoldemGame, buildView, type Action, type Difficulty, type HandReview, type SummaryRow, type TableView } from '@poker/engine';
 import { bots, llmAvailable } from './bots';
 import { positionNames } from './bots/prompt';
-import type { OpponentProfile } from './bots/types';
+import type { OpponentProfile, ReasoningLang } from './bots/types';
 
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no I, O, 0, 1
 const BOT_NAMES = ['Ava', 'Leo', 'Maya', 'Kai', 'Zoe', 'Finn', 'Ivy', 'Max', 'Nora', 'Theo', 'Luna', 'Jack'];
@@ -12,6 +12,8 @@ const TURN_SECONDS = 30;
 const RECONNECT_GRACE_MS = 60_000;
 const MAX_STACK = 10_000_000;
 const MAX_LOGS = 100;
+/** With friends: once someone is ready for the next hand, the others get this long to join in. */
+const NEXT_HAND_GRACE_MS = 15_000;
 const newStats = () => ({ hands: 0, decisions: 0, voluntary: 0, aggressive: 0 });
 
 const rng = () => randomInt(0, 2 ** 32) / 2 ** 32;
@@ -44,6 +46,8 @@ export interface Settings {
   startingStack: number;
   smallBlind: number;
   bigBlind: number;
+  /** Language Claude writes its hand notes in. */
+  reasoningLang: ReasoningLang;
 }
 
 export interface CreateOptions extends Partial<Settings> {
@@ -61,7 +65,8 @@ export function validateSettings(s: Partial<Settings>): Settings {
   if (smallBlind < 1) throw new Error('Small blind must be at least 1');
   if (bigBlind < smallBlind) throw new Error('Big blind must be at least the small blind');
   if (bigBlind * 2 > startingStack) throw new Error('Starting chips must be at least 2 big blinds');
-  return { startingStack, smallBlind, bigBlind };
+  const reasoningLang: ReasoningLang = s.reasoningLang === 'zh' ? 'zh' : 'en';
+  return { startingStack, smallBlind, bigBlind, reasoningLang };
 }
 
 /**
@@ -102,6 +107,9 @@ export class Room {
   summary: SummaryRow[] | null = null;
   settings: Settings;
   endVotes = new Set<string>();
+  /** Players who clicked "Next hand" after the last hand finished. */
+  nextReady = new Set<string>();
+  nextDeadline: number | null = null;
   turnDeadline: number | null = null;
   private timer: NodeJS.Timeout | null = null;
   private version = 0;
@@ -168,6 +176,12 @@ export class Room {
     }
   }
 
+  /** Claude's reasoning language can be changed at any time; it applies from the next decision. */
+  setReasoningLang(lang: string) {
+    this.settings = { ...this.settings, reasoningLang: lang === 'zh' ? 'zh' : 'en' };
+    this.broadcast();
+  }
+
   reconnect(id: string, socketId: string): Member | null {
     const m = this.members.get(id);
     if (!m || m.isBot) return null;
@@ -187,7 +201,9 @@ export class Room {
         if (!this.humans().length) onEmpty();
       }, this.mode === 'ai' ? 5 * 60_000 : RECONNECT_GRACE_MS);
       this.checkEndVotes();
-      this.broadcast();
+      // Between hands, a player who drops out shouldn't hold up the next one.
+      if (this.game.phase === 'complete' && !this.ended) this.schedule();
+      else this.broadcast();
     }
   }
 
@@ -204,6 +220,7 @@ export class Room {
     }
     this.members.delete(id);
     this.endVotes.delete(id);
+    this.nextReady.delete(id);
     if (this.hostId === id) {
       const next = this.humans()[0];
       if (next) this.hostId = next.id;
@@ -265,6 +282,27 @@ export class Room {
       if (s) s.stack += amt;
     }
     this.pending.clear();
+  }
+
+  /** Humans who decide when the next hand starts: connected, seated, with chips (or chips on the way). */
+  nextVoters(): string[] {
+    if (this.game.phase !== 'complete' || this.ended) return [];
+    return this.humans()
+      .filter((m) => {
+        if (!m.connected) return false;
+        const s = this.game.seats[this.game.seatOf(m.id)];
+        return !!s && s.stack + (this.pending.get(m.id) ?? 0) > 0;
+      })
+      .map((m) => m.id);
+  }
+
+  /** "Next hand": vs AI it deals at once; with friends, when everyone is ready (or soon after the first). */
+  readyNext(id: string) {
+    if (this.ended || this.game.phase !== 'complete') return;
+    if (!this.nextVoters().includes(id)) throw new Error('You need chips to play the next hand');
+    this.nextReady.add(id);
+    if (this.mode === 'human' && this.nextDeadline === null) this.nextDeadline = Date.now() + NEXT_HAND_GRACE_MS;
+    this.schedule();
   }
 
   /** Ask (or stop asking) to end the game. Vs AI, the player's request ends it right away. */
@@ -495,8 +533,9 @@ export class Room {
 
     if (g.phase === 'complete' || g.phase === 'idle') {
       this.countHand();
-      const delay = g.phase === 'complete' ? (g.result?.showdown ? 5000 : 2500) : 1000;
-      later(delay, () => {
+      const deal = () => {
+        this.nextReady.clear();
+        this.nextDeadline = null;
         for (const m of this.members.values()) m.chat = null;
         this.applyPending();
         if (this.waitingForBuyIn()) {
@@ -508,7 +547,15 @@ export class Room {
           this.schedule();
         }
         else this.broadcast(); // not enough players with chips
-      });
+      };
+      if (g.phase === 'idle') later(1000, deal);
+      else {
+        // A finished hand waits for the players to start the next one.
+        const voters = this.nextVoters();
+        if (!voters.length) later(g.result?.showdown ? 5000 : 2500, deal); // only bots (or nobody with chips) left
+        else if (voters.every((id) => this.nextReady.has(id))) later(250, deal);
+        else if (this.nextDeadline !== null) later(Math.max(0, this.nextDeadline - Date.now()), deal);
+      }
     } else if (g.roundOver) {
       later(1000, () => {
         g.advance();
@@ -532,6 +579,7 @@ export class Room {
             positions,
             profileOf: this.profileOf,
             isHuman: (pid) => !this.members.get(pid)?.isBot,
+            lang: this.settings.reasoningLang,
           });
           if (v !== this.version || g.toAct !== seat) return;
           const wait = Math.max(400, thinkTime(g, seat, decision.action) - (Date.now() - started));
@@ -581,6 +629,10 @@ export class Room {
         buyIns,
         pendingBuyIns: Object.fromEntries(this.pending),
         reviewHands: this.reviewHands(),
+        nextReady: [...this.nextReady],
+        nextVoters: this.nextVoters(),
+        nextDeadline: this.nextDeadline,
+        reasoningLang: this.settings.reasoningLang,
         turnDeadline: this.turnDeadline,
         turnSeconds: TURN_SECONDS,
         hostId: this.hostId,

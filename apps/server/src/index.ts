@@ -64,6 +64,7 @@ io.on('connection', (socket) => {
           startingStack: Number(opts?.startingStack) || undefined,
           smallBlind: Number(opts?.smallBlind) || undefined,
           bigBlind: Number(opts?.bigBlind) || undefined,
+          reasoningLang: opts?.reasoningLang === 'zh' ? 'zh' : 'en',
         },
         socket.id,
       );
@@ -118,6 +119,7 @@ io.on('connection', (socket) => {
         startingStack: Number(opts?.startingStack) || undefined,
         smallBlind: Number(opts?.smallBlind) || undefined,
         bigBlind: Number(opts?.bigBlind) || undefined,
+        reasoningLang: opts?.reasoningLang === 'zh' || opts?.reasoningLang === 'en' ? opts.reasoningLang : room.settings.reasoningLang,
       });
       room.schedule();
       ack?.({ ok: true });
@@ -152,6 +154,23 @@ io.on('connection', (socket) => {
     guard(ack, () => {
       if (!room || !playerId) throw new Error('Not in a room');
       room.rebuy(playerId, Number(opts?.amount) || 0);
+      ack?.({ ok: true });
+    }),
+  );
+
+  socket.on('nextHand', (_opts: any, ack?: Ack) =>
+    guard(ack, () => {
+      if (!room || !playerId) throw new Error('Not in a room');
+      room.readyNext(playerId);
+      ack?.({ ok: true });
+    }),
+  );
+
+  socket.on('setReasoningLang', (opts: any, ack?: Ack) =>
+    guard(ack, () => {
+      if (!room || !playerId) throw new Error('Not in a room');
+      if (room.mode === 'human' && !isHost()) throw new Error('Only the host can change this');
+      room.setReasoningLang(String(opts?.lang));
       ack?.({ ok: true });
     }),
   );

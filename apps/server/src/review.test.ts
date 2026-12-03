@@ -2,7 +2,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import type { Server } from 'socket.io';
 import { HoldemGame } from '@poker/engine';
 import { Room } from './rooms';
-import { describe as describeSpot, positionNames } from './bots/prompt';
+import { describe as describeSpot, positionNames, systemPrompt } from './bots/prompt';
 
 afterEach(() => vi.useRealTimers());
 
@@ -39,6 +39,61 @@ describe('Claude prompt', () => {
     expect(text).toContain('[human]');
     expect(text).toContain('aggression 70%');
     expect(text).toContain('Showdowns: hand 3');
+  });
+
+  it('asks for notes in the chosen language', () => {
+    expect(systemPrompt('en')).toContain('in English, first person');
+    expect(systemPrompt('zh')).toContain('Simplified Chinese');
+    expect(systemPrompt('zh')).not.toContain('{LANG}');
+  });
+});
+
+function playOut(room: Room) {
+  const g = room.game;
+  const r = room as any;
+  let guard = 0;
+  while (g.phase !== 'complete') {
+    if (guard++ > 100) throw new Error('stuck');
+    if (g.roundOver) { g.advance(); continue; }
+    const legal = g.legalActions(g.toAct)!;
+    r.applyAction(g.toAct, { type: legal.canCheck ? 'check' : 'call' });
+  }
+  r.schedule();
+}
+
+describe('Next hand', () => {
+  it('waits for the player vs AI', () => {
+    vi.useFakeTimers();
+    const room = new Room(mockIo([]), 'TESTA', { mode: 'ai', startingStack: 1000, smallBlind: 5, bigBlind: 10 } as any, 'h1');
+    const human = room.addHuman('Zed', 'sock-1', 'h1');
+    room.addBot('medium');
+    room.start();
+    const n = room.game.handNumber;
+    playOut(room);
+    vi.advanceTimersByTime(60_000);
+    expect(room.game.handNumber).toBe(n); // no auto-deal
+    expect(room.viewFor(human.id).nextVoters).toEqual([human.id]);
+    room.readyNext(human.id);
+    vi.advanceTimersByTime(300);
+    expect(room.game.handNumber).toBe(n + 1);
+    room.dispose();
+  });
+
+  it('with friends, deals when all are ready or after the grace period', () => {
+    vi.useFakeTimers();
+    const room = new Room(mockIo([]), 'TESTF', { mode: 'human', startingStack: 1000, smallBlind: 5, bigBlind: 10 } as any, 'h1');
+    const a = room.addHuman('Ann', 'sock-1', 'h1');
+    room.addHuman('Bob', 'sock-2', 'h2');
+    room.start();
+    const n = room.game.handNumber;
+    playOut(room);
+    room.readyNext(a.id);
+    vi.advanceTimersByTime(10_000);
+    expect(room.game.handNumber).toBe(n);
+    expect(room.viewFor(a.id).nextDeadline).not.toBeNull();
+    vi.advanceTimersByTime(6_000);
+    expect(room.game.handNumber).toBe(n + 1);
+    room.dispose();
   });
 });
 
