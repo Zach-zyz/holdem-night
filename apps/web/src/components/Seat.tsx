@@ -24,7 +24,11 @@ interface Props {
   /** Chips bought during this hand, arriving next hand. */
   pending: number;
   /** Keep table talk on screen for seats near the edges. */
-  bubbleAlign?: 'left' | 'center' | 'right';
+  bubbleAlign?: 'left' | 'center' | 'right' | 'side' | 'side-left';
+  /** Talk goes under the name plate (side seats below the board, so it never covers the cards). */
+  bubbleBelow?: boolean;
+  /** This player has the dealer button; the side of the name plate that faces the table centre. */
+  dealer?: 'left' | 'right' | 'top' | 'bottom' | null;
 }
 
 export function Seat(p: Props) {
@@ -71,6 +75,11 @@ export function Seat(p: Props) {
       </div>
 
       <div className="plate">
+        {p.dealer && (
+          <motion.div layoutId="dealer-button" className={`dealer-puck at-${p.dealer}`} title="Dealer" transition={{ type: 'spring', stiffness: 140, damping: 20 }}>
+            <span>D</span>
+          </motion.div>
+        )}
         <div className="avatar-wrap">
           {p.isTurn && p.deadline && (
             <svg className="timer" viewBox="0 0 48 48" key={p.deadline}>
@@ -121,7 +130,7 @@ export function Seat(p: Props) {
 
       <AnimatePresence>
         {seat.chat && (
-          <motion.div className={`bubble ${p.bubbleAlign ?? 'center'}`} initial={{ opacity: 0, scale: 0.8, y: 8 }} animate={{ opacity: 1, scale: 1, y: 0 }} exit={{ opacity: 0 }}>
+          <motion.div className={`bubble ${p.bubbleAlign ?? 'center'} ${p.bubbleBelow ? 'below' : ''}`} initial={{ opacity: 0, scale: 0.8, y: 8 }} animate={{ opacity: 1, scale: 1, y: 0 }} exit={{ opacity: 0 }}>
             {seat.chat}
           </motion.div>
         )}

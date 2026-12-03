@@ -14,51 +14,51 @@ import { BuyInModal } from '../components/BuyInModal';
 import { HandReview } from '../components/HandReview';
 
 type Pt = { x: number; y: number };
-interface SlotGeom { seat: Pt; stack: Pt; bet: Pt; dealer: Pt }
-const g = (seat: [number, number], stack: [number, number], bet: [number, number], dealer: [number, number]): SlotGeom => ({
-  seat: { x: seat[0], y: seat[1] }, stack: { x: stack[0], y: stack[1] }, bet: { x: bet[0], y: bet[1] }, dealer: { x: dealer[0], y: dealer[1] },
+interface SlotGeom { seat: Pt; stack: Pt; bet: Pt }
+const g = (seat: [number, number], stack: [number, number], bet: [number, number]): SlotGeom => ({
+  seat: { x: seat[0], y: seat[1] }, stack: { x: stack[0], y: stack[1] }, bet: { x: bet[0], y: bet[1] },
 });
 // Per-slot positions in % of the table area. Slot 0 is always "me" (bottom centre).
 // A player's own chips sit beside their plate on the rail; bets sit further in, toward the pot.
 // Stack and bet points are the bottom-centre of the chip pile.
 const WIDE: SlotGeom[] = [
-  g([50, 86], [64.5, 90], [39, 75], [35.5, 85]),
-  g([9, 64], [24, 71], [31, 59], [12, 52]),
-  g([13, 20], [27.5, 27], [33, 39], [16, 33]),
-  g([50, 9], [64.5, 13], [50, 31], [35.5, 10]),
-  g([87, 20], [72.5, 27], [67, 39], [84, 33]),
-  g([91, 64], [76, 71], [69, 59], [88, 52]),
+  g([50, 86], [64.5, 90], [39, 75]),
+  g([9, 64], [24, 71], [31, 59]),
+  g([13, 20], [27.5, 27], [33, 39]),
+  g([50, 9], [64.5, 13], [50, 31]),
+  g([87, 20], [72.5, 27], [67, 39]),
+  g([91, 64], [76, 71], [69, 59]),
 ];
 const TALL: SlotGeom[] = [
-  g([50, 87], [78, 96], [33, 76], [26, 89]),
-  g([14, 66], [17, 84], [32, 57], [33, 71]),
-  g([14, 30], [36, 33], [33, 40], [33, 23]),
-  g([50, 11], [79, 15], [50, 29], [24, 11]),
-  g([86, 30], [64, 33], [67, 40], [67, 23]),
-  g([86, 66], [83, 84], [68, 57], [67, 71]),
+  g([50, 87], [78, 96], [33, 76]),
+  g([14, 66], [17, 84], [32, 57]),
+  g([14, 30], [36, 33], [33, 40]),
+  g([50, 11], [79, 15], [50, 29]),
+  g([86, 30], [64, 33], [67, 40]),
+  g([86, 66], [83, 84], [68, 57]),
 ];
 // A full ring (7–9 players): two bottom corners, two seats on each side, two at the top.
 const WIDE9: SlotGeom[] = [
-  g([50, 87], [63, 92], [57, 73], [40, 80]),
-  g([21, 82], [32, 88], [30, 68], [24, 71]),
-  g([7, 52], [8, 71], [20, 54], [16, 42]),
-  g([11, 18], [23, 23], [25, 36], [12, 31]),
-  g([36, 8], [47, 12], [39, 29], [29, 18]),
-  g([64, 8], [75, 12], [61, 29], [56, 18]),
-  g([89, 18], [89, 33], [75, 36], [79, 26]),
-  g([93, 52], [92, 71], [80, 54], [84, 42]),
-  g([79, 82], [90, 89], [70, 68], [76, 71]),
+  g([50, 87], [63, 92], [57, 73]),
+  g([21, 82], [32, 88], [30, 68]),
+  g([7, 52], [8, 71], [20, 54]),
+  g([11, 18], [23, 23], [25, 36]),
+  g([36, 8], [47, 12], [39, 29]),
+  g([64, 8], [75, 12], [61, 29]),
+  g([89, 18], [89, 33], [75, 36]),
+  g([93, 52], [92, 71], [80, 54]),
+  g([79, 82], [90, 89], [70, 68]),
 ];
 const TALL9: SlotGeom[] = [
-  g([50, 88], [78, 96], [35, 77], [24, 91]),
-  g([12, 72], [12, 87], [30, 71], [28, 66]),
-  g([12, 50], [12, 65], [28, 58], [28, 45]),
-  g([12, 27], [12, 42], [30, 34], [28, 22]),
-  g([33, 10], [33, 26], [42, 34], [16, 7]),
-  g([67, 10], [67, 26], [58, 34], [84, 7]),
-  g([88, 27], [88, 42], [70, 34], [72, 22]),
-  g([88, 50], [88, 65], [72, 58], [72, 45]),
-  g([88, 72], [88, 87], [70, 71], [72, 66]),
+  g([50, 88], [78, 96], [35, 77]),
+  g([12, 72], [12, 87], [30, 71]),
+  g([12, 50], [12, 65], [28, 58]),
+  g([12, 27], [12, 42], [30, 34]),
+  g([33, 10], [33, 26], [42, 34]),
+  g([67, 10], [67, 26], [58, 34]),
+  g([88, 27], [88, 42], [70, 34]),
+  g([88, 50], [88, 65], [72, 58]),
+  g([88, 72], [88, 87], [70, 71]),
 ];
 // Which layout slots to use for N players, so the table looks balanced.
 const SLOTS: Record<number, number[]> = {
@@ -108,13 +108,19 @@ export function Table({ view, onLeave }: { view: TableView; onLeave: () => void 
     .sort((a, b) => ((a - mySeat + n) % n) - ((b - mySeat + n) % n));
   const geom = (seat: number): SlotGeom => {
     const idx = occupied.indexOf(seat);
-    if (idx < 0) return { seat: CENTER, stack: CENTER, bet: CENTER, dealer: CENTER };
+    if (idx < 0) return { seat: CENTER, stack: CENTER, bet: CENTER };
     return layout[SLOTS[occupied.length][idx]];
   };
   const seatPx = (seat: number) => px(geom(seat).seat);
   const stackPx = (seat: number) => px(geom(seat).stack);
   const betPx = (seat: number) => px(geom(seat).bet);
-  const dealerPx = (seat: number) => px(geom(seat).dealer);
+  /** The side of a seat's name plate that faces the table centre (where its dealer button goes). */
+  const innerSide = (seat: number): 'left' | 'right' | 'top' | 'bottom' => {
+    const { x, y } = geom(seat).seat;
+    const dx = (CENTER.x - x) * size.w, dy = (CENTER.y - y) * size.h;
+    if (Math.abs(dx) > Math.abs(dy) * 0.8) return dx > 0 ? 'right' : 'left';
+    return dy > 0 ? 'bottom' : 'top';
+  };
   const centerPx = px(CENTER);
   const potPx = px(tall ? POT : { x: POT.x, y: 67 });
   const denoms = tableDenoms(view.smallBlind);
@@ -264,7 +270,7 @@ export function Table({ view, onLeave }: { view: TableView; onLeave: () => void 
         <button className="btn small ghost" onClick={onLeave}>← Leave</button>
         <div className="topbar-mid">
           {view.mode === 'human' && <span className="pill">Room <b>{view.roomCode}</b></span>}
-          <span className="pill">Blinds {view.smallBlind}/{view.bigBlind}</span>
+          <span className="pill blinds-pill">Blinds {view.smallBlind}/{view.bigBlind}</span>
           {view.handNumber > 0 && <span className="pill hand-pill">Hand #{view.handNumber}</span>}
         </div>
         <div className="row gap">
@@ -444,20 +450,6 @@ export function Table({ view, onLeave }: { view: TableView; onLeave: () => void 
               );
             })}
 
-            {/* Dealer button */}
-            {view.handNumber > 0 && view.seats[view.button] && (
-              <motion.div
-                className="dealer-puck"
-                title="Dealer"
-                initial={false}
-                animate={{ left: dealerPx(view.button).x, top: dealerPx(view.button).y }}
-                transition={{ type: 'spring', stiffness: 120, damping: 18 }}
-              >
-                <span>D</span>
-                <small>DEALER</small>
-              </motion.div>
-            )}
-
             {/* Seats */}
             {view.seats.map((s, i) => {
               if (!s) return null;
@@ -482,7 +474,9 @@ export function Table({ view, onLeave }: { view: TableView; onLeave: () => void 
                   showdown={!!result?.showdown}
                   net={s.stack + s.committed + (view.pendingBuyIns[s.id] ?? 0) - (view.buyIns[s.id] ?? view.startingStack)}
                   pending={view.pendingBuyIns[s.id] ?? 0}
-                  bubbleAlign={geom(i).seat.x > 70 ? 'right' : geom(i).seat.x < 30 ? 'left' : 'center'}
+                  bubbleAlign={geom(i).seat.y <= 22 ? (geom(i).seat.x > 70 ? 'side-left' : 'side') : geom(i).seat.x > 70 ? 'right' : geom(i).seat.x < 30 ? 'left' : 'center'}
+                  bubbleBelow={(geom(i).seat.x > 70 || geom(i).seat.x < 30) && geom(i).seat.y > CENTER.y && geom(i).seat.y < 80}
+                  dealer={view.handNumber > 0 && i === view.button ? innerSide(i) : null}
                 />
               );
             })}

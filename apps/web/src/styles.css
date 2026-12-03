@@ -332,6 +332,12 @@ input:focus, select:focus { border-color: var(--gold); }
 
 .bubble.right { left: auto; right: 0; translate: 0 0; }
 .bubble.left { left: 0; translate: 0 0; }
+/* Top seat: talk beside the plate, so it never covers the top bar. */
+.bubble.side { bottom: auto; top: calc(var(--card-w-sm) * 1.4 - 10px); left: 100%; translate: 0 0; margin: 0 0 0 6px; }
+.bubble.side-left { bottom: auto; top: calc(var(--card-w-sm) * 1.4 - 10px); left: auto; right: 100%; translate: 0 0; margin: 0 6px 0 0; }
+.bubble.below { bottom: auto; top: 100%; margin: 4px 0 0; }
+/* The board stays readable above any table talk. */
+.boards { z-index: 7; }
 
 .result-banner {
   position: absolute; translate: -50% -50%; z-index: 15;
@@ -402,6 +408,10 @@ input:focus, select:focus { border-color: var(--gold); }
 .chip-btn.on { border-color: var(--gold); color: var(--gold); }
 
 @media (max-width: 640px) {
+  .bubble {
+    max-width: 120px; font-size: 0.7rem; line-height: 1.25; padding: 0.3rem 0.5rem;
+    display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+  }
   .plate { min-width: 0; padding-right: 10px; gap: 0.35rem; }
   .avatar { width: 34px; height: 34px; font-size: 0.9rem; }
   .timer { width: 42px; height: 42px; }
@@ -464,18 +474,28 @@ input.num { margin-top: 0.5rem; text-align: center; font-weight: 700; }
 .thinking i:nth-child(3) { animation-delay: 0.3s; }
 @keyframes think { 0%, 80%, 100% { opacity: 0.25; transform: translateY(0); } 40% { opacity: 1; transform: translateY(-3px); } }
 
-/* ───────── Dealer button ───────── */
+/* ───────── Dealer button: a brushed-steel button on the dealer's own name plate ───────── */
 .dealer-puck {
-  position: absolute; translate: -50% -50%; z-index: 6;
-  width: 38px; height: 38px; border-radius: 50%;
-  background: radial-gradient(circle at 35% 30%, #ffffff, #e9e4d6 70%);
-  border: 2px solid var(--gold);
-  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.55), inset 0 -2px 0 rgba(0, 0, 0, 0.15);
-  display: flex; flex-direction: column; align-items: center; justify-content: center;
-  color: #1a1a1a; line-height: 1; pointer-events: none;
+  position: absolute; z-index: 4; pointer-events: none;
+  width: 26px; height: 26px; border-radius: 50%;
+  display: grid; place-items: center;
+  background:
+    radial-gradient(circle at 50% 50%, transparent 58%, rgba(0, 0, 0, 0.28) 60%, transparent 63%),
+    conic-gradient(from 20deg, #f4f6f8, #9aa3ab 12%, #e9edf0 25%, #7f8890 38%, #dfe4e8 50%, #8e979f 63%, #f1f3f5 75%, #a2abb3 88%, #f4f6f8);
+  border: 1px solid #5b636a;
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.9),
+    inset 0 -2px 2px rgba(0, 0, 0, 0.35),
+    0 3px 6px rgba(0, 0, 0, 0.6);
 }
-.dealer-puck span { font-size: 1rem; font-weight: 900; }
-.dealer-puck small { font-size: 0.42rem; font-weight: 800; letter-spacing: 0.06em; margin-top: 1px; }
+.dealer-puck span {
+  font-size: 0.8rem; font-weight: 900; line-height: 1; color: #2b3035;
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.75), 0 -1px 0 rgba(0, 0, 0, 0.35);
+}
+.dealer-puck.at-right { right: -18px; top: 50%; margin-top: -13px; }
+.dealer-puck.at-left { left: -18px; top: 50%; margin-top: -13px; }
+/* Seats at the top and bottom keep cards above and chips to the right, so the button goes on the left end. */
+.dealer-puck.at-top, .dealer-puck.at-bottom { left: -14px; top: 50%; margin-top: -13px; }
 
 /* ───────── End-game vote ───────── */
 .vote-banner {
@@ -523,8 +543,12 @@ input.num { margin-top: 0.5rem; text-align: center; font-weight: 700; }
   .summary-row .net { grid-row: 1; grid-column: 4; }
   .summary-row .net-chips { grid-row: 2; grid-column: 3 / 5; justify-content: flex-start; }
   .disc { width: 14px; height: 4px; }
-  .dealer-puck { width: 30px; height: 30px; }
-  .dealer-puck small { display: none; }
+  .dealer-puck { width: 22px; height: 22px; }
+  .dealer-puck span { font-size: 0.7rem; }
+  .dealer-puck.at-right, .dealer-puck.at-left, .dealer-puck.at-top, .dealer-puck.at-bottom { margin-top: -11px; }
+  .dealer-puck.at-right { right: -16px; }
+  .dealer-puck.at-left { left: -16px; }
+  .dealer-puck.at-top, .dealer-puck.at-bottom { left: -12px; }
   .buyin-options { grid-template-columns: repeat(3, 1fr); }
   .vote-banner { border-radius: 14px; margin: 0 0.5rem 0.25rem; }
 }
@@ -675,3 +699,46 @@ input.num { margin-top: 0.5rem; text-align: center; font-weight: 700; }
 }
 .format-desc { margin-top: 0.3rem; }
 .thought-note { margin-top: 0.35rem; font-size: 0.78rem; color: var(--gold); opacity: 0.9; }
+
+/* ───────── Phones held sideways: table on the left, controls in a column on the right ───────── */
+@media (orientation: landscape) and (max-height: 500px) {
+  .table-screen {
+    display: grid; grid-template-columns: minmax(0, 1fr) 270px; grid-template-rows: auto auto minmax(0, 1fr);
+    grid-template-areas: 'top top' 'banner banner' 'table bar';
+  }
+  .table-screen > .topbar { grid-area: top; padding: 0.3rem 0.6rem; }
+  .table-screen > .vote-banner, .table-screen > .run-choice { grid-area: banner; }
+  .table-screen > .table-area { grid-area: table; width: 100%; }
+  .table-screen > .action-bar { grid-area: bar; min-height: 0; overflow-y: auto; padding: 0.4rem 0.6rem calc(0.4rem + env(safe-area-inset-bottom)); gap: 0.4rem; justify-content: center; background: rgba(0, 0, 0, 0.25); }
+  .table-screen > .action-bar:not(.active) { flex-direction: column; text-align: center; }
+  .topbar .hand-pill, .topbar .blinds-pill { display: none; }
+  .topbar .btn.small, .topbar .pill { padding: 0.25rem 0.5rem; font-size: 0.72rem; }
+  :root { --card-w: 34px; --card-w-sm: 24px; --chip-d: 16px; }
+  .plate { min-width: 0; padding: 2px 8px 2px 2px; gap: 0.3rem; }
+  .avatar { width: 26px; height: 26px; font-size: 0.75rem; }
+  .timer { width: 34px; height: 34px; }
+  .name { max-width: 60px; font-size: 0.66rem; }
+  .stack { font-size: 0.72rem; }
+  .net { font-size: 0.56rem; }
+  .tags { height: 14px; margin-top: 2px; }
+  .dealer-puck { width: 18px; height: 18px; }
+  .dealer-puck span { font-size: 0.58rem; }
+  .dealer-puck.at-right, .dealer-puck.at-left, .dealer-puck.at-top, .dealer-puck.at-bottom { margin-top: -9px; }
+  .dealer-puck.at-right { right: -15px; }
+  .dealer-puck.at-left { left: -15px; }
+  .dealer-puck.at-top, .dealer-puck.at-bottom { left: -10px; }
+  .bubble { max-width: 130px; font-size: 0.66rem; padding: 0.25rem 0.45rem; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .pot-amount { font-size: 0.8rem; }
+  .bet-tag .sum { font-size: 0.75rem; }
+  .bet-tag .verb { font-size: 0.5rem; }
+  .action-bar .buttons { width: 100%; }
+  .action-bar .buttons .btn { padding: 0.55rem 0.3rem; font-size: 0.85rem; }
+  .bet-builder { grid-template-columns: 1fr; grid-template-areas: 'area' 'tray' 'presets'; gap: 0.3rem; width: 100%; }
+  .tray { gap: 0.25rem; padding: 0.3rem; flex-wrap: wrap; justify-content: center; }
+  .tray-chip .chip-top { width: 32px; height: 32px; }
+  .bet-area { width: 100%; min-height: 0; flex-direction: row; justify-content: center; padding: 0.25rem; }
+  .presets { flex-wrap: wrap; justify-content: center; }
+  .chip-btn { padding: 0.2rem 0.45rem; font-size: 0.7rem; }
+  .action-bar .hint { font-size: 0.7rem; }
+  .toasts { top: 2.6rem; }
+}

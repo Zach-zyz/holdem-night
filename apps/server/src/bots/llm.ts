@@ -76,8 +76,11 @@ export const llmBot: Bot = {
       const d = mediumBot.decide(ctx) as BotDecision;
       const { legal, pot } = info(ctx);
       const tag = ctx.persona ? `[mock ${ctx.persona.archetype}${(ctx.tilt ?? 0) >= 0.15 ? ' tilted' : ''}]` : '[mock]';
+      // Some table talk too, so the speech bubbles can be tried out without Claude.
+      const lines = ['Ugh, paired board again. Checking, no luck here.', "Even I can't make magic out of this one.", "Let's see what the flop brings.", 'Nice hand.'];
       return {
         ...d,
+        chat: d.chat ?? (Math.random() < 0.5 ? lines[Math.floor(Math.random() * lines.length)] : undefined),
         thoughts: zh
           ? `${tag} 底池 ${pot}，${legal.callAmount ? `需要跟注 ${legal.callAmount}` : '前面都过牌了'}。我的判断：目前还没人表现出真正的强牌，所以我选择 ${label(ctx, d)}。`
           : `${tag} Pot is ${pot}, ${legal.callAmount ? `${legal.callAmount} to call` : 'checked to me'}. My read: nobody has shown real strength yet, so I'll ${label(ctx, d).toLowerCase()}.`,
