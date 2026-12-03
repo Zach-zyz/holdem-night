@@ -58,9 +58,17 @@ export async function openDb(): Promise<Db> {
     const pool = new pg.Pool({
       connectionString: url,
       max: 5,
+      connectionTimeoutMillis: 15_000,
+      idleTimeoutMillis: 30_000,
       ssl: /localhost|127\.0\.0\.1/.test(url) ? undefined : { rejectUnauthorized: false },
     });
-    await pool.query(SCHEMA);
+    pool.on('error', (e) => console.error('[db] connection error:', e.message)); // e.g. the server closed an idle connection
+    try {
+      await pool.query(SCHEMA);
+    } catch (e) {
+      await pool.end().catch(() => {});
+      throw e;
+    }
     return {
       kind: 'postgres',
       query: async (sql, params) => (await pool.query(sql, params as unknown[])).rows,

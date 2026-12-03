@@ -28,13 +28,19 @@ app.get('/healthz', (_req, res) => res.send('ok'));
 // ───────────── Accounts ─────────────
 let accounts: Accounts | null = null;
 let db: Awaited<ReturnType<typeof openDb>> | null = null;
-try {
-  db = await openDb();
-  accounts = new Accounts(db);
-  console.log(`[db] accounts stored in ${db.kind === 'postgres' ? 'Postgres (DATABASE_URL)' : 'the local database in ./data'}`);
-} catch (e) {
-  console.error('[db] could not open the database; accounts are off:', (e as Error).message);
+// Connect in the background so the server is up (and passes the host's health check) even while the
+// database is slow or unreachable; accounts switch on once it answers. Retries every 30 s.
+async function connectDb() {
+  try {
+    db = await openDb();
+    accounts = new Accounts(db);
+    console.log(`[db] accounts stored in ${db.kind === 'postgres' ? 'Postgres (DATABASE_URL)' : 'the local database in ./data'}`);
+  } catch (e) {
+    console.error('[db] could not open the database, retrying in 30 s:', (e as Error).message);
+    setTimeout(connectDb, 30_000).unref();
+  }
 }
+void connectDb();
 rooms.onRecord = (userId, record) => {
   accounts?.recordGame(userId, record).catch((e) => console.error('[db] saving a game failed:', e));
 };
@@ -97,7 +103,6 @@ app.get('/api/voices/:userId/:key', needAccounts, handle(async (req, res) => {
   if (!data) { res.status(404).end(); return; }
   res.set('Content-Type', 'audio/wav').set('Cache-Control', 'public, max-age=31536000, immutable').send(data);
 }));
-app.use('/api', (_req, res) => res.status(404).json({ error: 'Not found' }));
 app.get('/api/config', async (req, res) => {
   // Re-check the Claude login when asked (e.g. after the player just logged in), else use the cached result.
   await Promise.race([refreshLlmStatus(req.query.recheck === '1'), new Promise((r) => setTimeout(r, 15000))]);
@@ -105,6 +110,7 @@ app.get('/api/config', async (req, res) => {
   res.json({ llmAvailable: llm.available, llm, accounts: db ? db.kind : null });
 });
 refreshLlmStatus(); // check the Claude login in the background at start-up
+app.use('/api', (_req, res) => res.status(404).json({ error: 'Not found' }));
 if (existsSync(webDist)) {
   app.use(express.static(webDist));
   app.get('*', (_req, res) => res.sendFile(path.join(webDist, 'index.html')));
