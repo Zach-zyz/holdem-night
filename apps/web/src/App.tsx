@@ -13,6 +13,13 @@ export default function App() {
   const [screen, setScreen] = useState<Screen>('home');
   const [view, setView] = useState<TableView | null>(null);
   const [connected, setConnected] = useState(socket.connected);
+  const [everConnected, setEverConnected] = useState(socket.connected);
+  // On first load, only mention the connection if it's slow (e.g. the free host waking up).
+  const [slowStart, setSlowStart] = useState(false);
+  useEffect(() => {
+    const t = setTimeout(() => setSlowStart(true), 2500);
+    return () => clearTimeout(t);
+  }, []);
   const [restoring, setRestoring] = useState(() => !!session.get());
 
   // Try to reclaim a seat after refresh or network drop.
@@ -27,7 +34,7 @@ export default function App() {
 
   useEffect(() => {
     const onState = (v: TableView) => setView(v);
-    const onConnect = () => { setConnected(true); rejoin(); };
+    const onConnect = () => { setConnected(true); setEverConnected(true); rejoin(); };
     const onDisconnect = () => setConnected(false);
     socket.on('state', onState);
     socket.on('connect', onConnect);
@@ -69,7 +76,10 @@ export default function App() {
   return (
     <>
       {content}
-      {!connected && <div className="conn-banner">Connection lost — reconnecting…</div>}
+      {!connected && everConnected && <div className="conn-banner">Connection lost — reconnecting…</div>}
+      {!connected && !everConnected && slowStart && (
+        <div className="conn-banner waking">Waking up the server… this can take up to a minute.</div>
+      )}
     </>
   );
 }

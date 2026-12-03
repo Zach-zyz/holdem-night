@@ -149,6 +149,7 @@ input:focus, select:focus { border-color: var(--gold); }
 .avatar.bot { background: linear-gradient(135deg, #5b5f6b, #343741); font-size: 1.2rem; }
 .avatar.sm { width: 32px; height: 32px; font-size: 0.9rem; }
 
+.conn-banner.waking { background: #6b5418; }
 .conn-banner {
   position: fixed; top: 0; left: 0; right: 0; z-index: 100;
   background: var(--red); text-align: center; padding: 0.4rem; font-size: 0.9rem; font-weight: 600;
