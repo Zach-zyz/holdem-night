@@ -238,6 +238,8 @@ input:focus, select:focus { border-color: var(--gold); }
   pointer-events: none;
 }
 .pot, .bet { z-index: 4; font-weight: 700; font-size: 0.8rem; }
+/* Bets (and their amounts) always sit above players' own stacks and the seats, so the numbers stay readable. */
+.bet { z-index: 6; }
 .player-chips { z-index: 4; }
 .flight { z-index: 20; }
 .amount { background: rgba(0, 0, 0, 0.55); padding: 0.1rem 0.5rem; border-radius: 999px; white-space: nowrap; }
