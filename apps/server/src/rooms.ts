@@ -6,6 +6,7 @@ import { positionNames } from './bots/prompt';
 import type { OpponentProfile, ReasoningLang } from './bots/types';
 import { nextTilt, randomPersona, reveal, type Persona } from './bots/persona';
 import { claudeRebuy, ruleRebuy, type RebuyDecision } from './bots/rebuy';
+import { newPlayerStats, type PlayerStats } from './bots/stats';
 import type { GameRecord, VoiceSet } from './accounts';
 
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no I, O, 0, 1
@@ -41,6 +42,10 @@ interface Member {
   tiltEvents?: number;
   /** Claude's reasoning about its last rebuy, added to the next hand's review. */
   rebuyThought?: string;
+  /** Table stats everyone can read (a "HUD"). */
+  hud?: PlayerStats;
+  /** A Claude bot's private notebook: notes on other players, by their id (newest last). */
+  notes?: Map<string, string[]>;
   /** Set when the player is logged in to an account. */
   account?: MemberAccount;
 }
@@ -462,12 +467,15 @@ export class Room {
     this.applyAction(seat, action);
   }
 
-  private applyAction(seat: number, action: Action, thought?: { text: string; fallback?: boolean }) {
+  private applyAction(seat: number, action: Action, thought?: { text: string; fallback?: boolean; note?: string }) {
     const s = this.game.seats[seat]!;
     const facingBet = this.game.currentBet > s.bet;
     const street = this.game.phase;
     const prevBet = s.bet;
+    const levelBefore = this.game.betLevel;
+    const unbet = this.game.currentBet === 0;
     this.game.act(seat, action);
+    this.trackHud(s.id, action.type, street, levelBefore, facingBet, unbet);
     this.actionCount++;
     this.logAction(seat, street, prevBet, thought);
     const m = this.members.get(s.id);
@@ -491,9 +499,86 @@ export class Room {
   // ───────────── Hand log & Claude's reasoning ─────────────
 
   private vpipSeen = new Set<string>();
+  /** This hand's spots for the table stats, each counted once per player. */
+  private track = {
+    seen: new Set<string>(), // "kind:id"
+    opener: null as string | null,
+    aggressor: null as string | null, // last preflop raiser
+    cbetMade: false,
+    foldedPreflop: new Set<string>(),
+  };
+  /** Notes Claude bots wrote this hand; they go into the notebooks when the hand is over. */
+  private pendingNotes: { botId: string; targetId: string; note: string }[] = [];
+
+  private trackHud(id: string, type: Action['type'], street: string, level: number, facingBet: boolean, unbet: boolean) {
+    const h = this.members.get(id)?.hud;
+    if (!h) return;
+    const t = this.track;
+    const once = (kind: string) => {
+      const k = `${kind}:${id}`;
+      if (t.seen.has(k)) return false;
+      t.seen.add(k);
+      return true;
+    };
+    const raise = type === 'raise';
+    if (street === 'preflop') {
+      if ((raise || (type === 'call' && facingBet)) && once('vpip')) h.vpip++;
+      if (raise && once('pfr')) h.pfr++;
+      if (level === 2 && id !== t.opener && once('3bspot')) {
+        h.threeBetSpots++;
+        if (raise) h.threeBets++;
+      }
+      if (level === 3 && id === t.opener && once('f3b')) {
+        h.facedThreeBet++;
+        if (type === 'fold') h.foldedToThreeBet++;
+      }
+      if (raise && level === 1) t.opener = id;
+      if (raise) t.aggressor = id;
+      if (type === 'fold') t.foldedPreflop.add(id);
+    } else if (street === 'flop') {
+      if (id === t.aggressor && unbet && once('cbspot')) {
+        h.cbetSpots++;
+        if (raise) {
+          h.cbets++;
+          t.cbetMade = true;
+        }
+      }
+      if (t.cbetMade && level === 1 && facingBet && id !== t.aggressor && once('fcb')) {
+        h.facedCbet++;
+        if (type === 'fold') h.foldedToCbet++;
+      }
+    }
+  }
+
+  /** Flops seen and showdowns, once the hand is over. */
+  private finishHud(log: HandReview) {
+    const shown = new Set(log.shown.map((x) => x.seat));
+    const won = new Set(log.winners.map((w) => w.seat));
+    for (const pl of log.players) {
+      const h = this.members.get(pl.id)?.hud;
+      if (!h) continue;
+      if (log.board.length >= 3 && !this.track.foldedPreflop.has(pl.id)) h.sawFlop++;
+      if (shown.has(pl.seat)) {
+        h.wentToShowdown++;
+        if (won.has(pl.seat)) h.wonAtShowdown++;
+      }
+    }
+    // Notes written during the hand join the notebooks now that it's over.
+    for (const n of this.pendingNotes) {
+      const bot = this.members.get(n.botId);
+      if (!bot) continue;
+      bot.notes ??= new Map();
+      const list = bot.notes.get(n.targetId) ?? [];
+      list.push(n.note);
+      bot.notes.set(n.targetId, list.slice(-4));
+    }
+    this.pendingNotes = [];
+  }
 
   private beginHand() {
     this.vpipSeen.clear();
+    this.track = { seen: new Set(), opener: null, aggressor: null, cbetMade: false, foldedPreflop: new Set() };
+    this.pendingNotes = [];
     const g = this.game;
     const n = g.seats.length;
     const dealt = g.seats.map((p, i) => (p?.inHand ? i : -1)).filter((i) => i >= 0);
@@ -507,6 +592,7 @@ export class Room {
         const p = g.seats[i]!;
         const m = this.members.get(p.id);
         if (m) m.stats.hands++;
+        if (m) (m.hud ??= newPlayerStats()).hands++;
         const lg = this.ledger.get(p.id);
         if (lg) lg.handsPlayed++;
         return { seat: i, id: p.id, name: p.name, isBot: !!m?.isBot, difficulty: m?.difficulty, position: pos[i], startStack: p.stack + p.bet };
@@ -530,7 +616,7 @@ export class Room {
     }
   }
 
-  private logAction(seat: number, street: HandReview['actions'][number]['street'], prevBet: number, thought?: { text: string; fallback?: boolean }) {
+  private logAction(seat: number, street: HandReview['actions'][number]['street'], prevBet: number, thought?: { text: string; fallback?: boolean; note?: string }) {
     const log = this.current;
     const p = this.game.seats[seat];
     if (!log || !p) return;
@@ -542,7 +628,7 @@ export class Room {
       const board = [...this.game.board];
       // The board as it was when the decision was made (the action may have ended the street).
       const shownCards = street === 'preflop' ? 0 : street === 'flop' ? 3 : street === 'turn' ? 4 : 5;
-      log.thoughts.push({ street, seat, name: p.name, hole: [...p.hole], board: board.slice(0, shownCards), label, text: thought.text, fallback: thought.fallback });
+      log.thoughts.push({ street, seat, name: p.name, hole: [...p.hole], board: board.slice(0, shownCards), label, text: thought.text, fallback: thought.fallback, note: thought.note });
     }
   }
 
@@ -558,6 +644,7 @@ export class Room {
     log.shown = g.result.showdown ? g.result.hands.map((h) => ({ seat: h.seat, name: g.seats[h.seat]?.name ?? '?', hole: [...h.hole], handName: h.handName })) : [];
     this.logs.set(log.handNumber, log);
     this.current = null;
+    this.finishHud(log);
     this.updateMoods(log);
     while (this.logs.size > MAX_LOGS) this.logs.delete(this.logs.keys().next().value!);
   }
@@ -613,6 +700,7 @@ export class Room {
       voluntary: st.decisions ? st.voluntary / st.decisions : 0,
       aggression: st.voluntary ? st.aggressive / st.voluntary : 0,
       showdowns,
+      stats: m.hud ?? newPlayerStats(),
     };
   };
 
@@ -873,19 +961,25 @@ export class Room {
             persona: m.persona,
             tilt: m.tilt ?? 0,
             tiltNote: m.tiltNote,
-            selfStats: {
-              hands: m.stats.hands,
-              vpip: m.stats.hands ? m.stats.vpipHands / m.stats.hands : 0,
-              aggression: m.stats.aggressive + m.stats.calls ? m.stats.aggressive / (m.stats.aggressive + m.stats.calls) : 0,
-            },
+            self: m.hud,
+            notesOn: (pid) => m.notes?.get(pid) ?? [],
           });
+          // A note about another player waits for the end of the hand.
+          let note: string | undefined;
+          if (decision.opponentNote) {
+            const target = g.seats.find((x) => x && x.id !== m.id && x.name.toLowerCase() === decision.opponentNote!.player.toLowerCase());
+            if (target) {
+              note = `${target.name}: ${decision.opponentNote.note}`;
+              this.pendingNotes.push({ botId: m.id, targetId: target.id, note: decision.opponentNote.note });
+            }
+          }
           if (v !== this.version || g.toAct !== seat) return;
           const wait = Math.max(400, thinkTime(g, seat, decision.action) - (Date.now() - started));
           later(wait, () => {
             if (g.toAct !== seat) return;
             if (decision.chat) m.chat = decision.chat;
             try {
-              this.applyAction(seat, decision.action, decision.thoughts ? { text: decision.thoughts, fallback: decision.fallback } : undefined);
+              this.applyAction(seat, decision.action, decision.thoughts ? { text: decision.thoughts, fallback: decision.fallback, note } : undefined);
             } catch {
               const legal = g.legalActions(seat);
               this.applyAction(seat, { type: legal?.canCheck ? 'check' : 'fold' });

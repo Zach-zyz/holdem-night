@@ -1,3 +1,4 @@
+import { newPlayerStats } from './bots/stats';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import type { Server } from 'socket.io';
 import { HoldemGame } from '@poker/engine';
@@ -30,14 +31,14 @@ describe('Claude prompt', () => {
       aggressionOf: () => 0.5,
       positions: { 0: 'BTN', 1: 'SB', 2: 'BB' },
       history: [{ street: 'preflop', seat: 1, name: 'Sam', label: 'Posts SB 5', amount: 5 }],
-      profileOf: () => ({ handsDealt: 12, voluntary: 0.4, aggression: 0.7, showdowns: ['hand 3: showed Kh Kd (Pair of Kings) after river bet to 80'] }),
+      profileOf: () => ({ handsDealt: 12, voluntary: 0.4, aggression: 0.7, stats: { ...newPlayerStats(), hands: 12, vpip: 5, pfr: 3 }, showdowns: ['hand 3: showed Kh Kd (Pair of Kings) after river bet to 80'] }),
       isHuman: (id) => id === 'b',
     });
     expect(text).toContain(`Your hole cards: ${g.seats[seat]!.hole.join(' ')}`);
     expect(text).toContain('Action this hand:');
     expect(text).toContain('Sam (SB) posts sb 5');
     expect(text).toContain('[human]');
-    expect(text).toContain('aggression 70%');
+    expect(text).toContain('12 hands · VPIP 42% · PFR 25%');
     expect(text).toContain('Showdowns: hand 3');
   });
 

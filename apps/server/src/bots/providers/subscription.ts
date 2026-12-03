@@ -35,6 +35,7 @@ export async function askSubscription(opts: {
   schema: Record<string, unknown>;
   model?: string;
   timeoutMs: number;
+  effort?: 'low' | 'medium';
 }): Promise<unknown> {
   const abort = new AbortController();
   const timer = setTimeout(() => abort.abort(), opts.timeoutMs);
@@ -50,7 +51,7 @@ export async function askSubscription(opts: {
         settingSources: [],
         strictMcpConfig: true,
         persistSession: false,
-        effort: 'low',
+        effort: opts.effort ?? 'low',
         cwd: os.tmpdir(),
         env: cleanEnv(),
         abortController: abort,

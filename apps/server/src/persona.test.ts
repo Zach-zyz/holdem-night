@@ -39,16 +39,18 @@ describe('personas', () => {
     expect(nextTilt(0.6, fixed('lag'), { ...quiet, won: true }).tilt).toBeCloseTo(0.3);
   });
 
-  it('describes the style, calibration after 8 hands, and mood only when tilted', () => {
-    const p = fixed('lag');
-    const plain = describeStyle(p, 0, undefined, { hands: 3, vpip: 0.2, aggression: 0.3 });
-    expect(plain).toContain('3-bet light');
-    expect(plain).not.toContain('So far this game');
+  it('only flavours voice and near-ties, and tilt never changes decisions', () => {
+    const p = fixed('maniac');
+    const plain = describeStyle(p, 0, undefined);
+    expect(plain).toContain('Your voice');
+    expect(plain).toContain('about equally good');
+    expect(plain).toContain('the raise or the bigger bet');
+    expect(plain).toContain('Never choose a clearly worse play');
+    expect(plain).not.toMatch(/target|aim to play|In numbers|So far this game/);
     expect(plain).not.toContain('Mood');
-    const later = describeStyle(p, 0.6, 'Last hand (#4) you lost 500 chips to Zed.', { hands: 10, vpip: 0.2, aggression: 0.3 });
-    expect(later).toContain('So far this game you played 20%');
-    expect(later).toContain('Mood: Last hand (#4)');
-    expect(later).toContain('steaming');
+    const tilted = describeStyle(p, 0.6, 'Last hand (#4) you lost 500 chips to Zed.');
+    expect(tilted).toContain('Mood: Last hand (#4)');
+    expect(tilted).toContain("don't let it change your decisions");
   });
 });
 

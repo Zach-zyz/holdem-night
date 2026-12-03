@@ -1,5 +1,6 @@
 import type { Action, HandLogAction, HoldemGame } from '@poker/engine';
-import type { Persona, SelfStats } from './persona';
+import type { Persona } from './persona';
+import type { PlayerStats } from './stats';
 
 /** What a bot can know about an opponent from watching them play. */
 export interface OpponentProfile {
@@ -10,6 +11,8 @@ export interface OpponentProfile {
   aggression: number;
   /** Recent hands they showed down, e.g. "hand 9: Kh Qd (Pair of Kings) after betting the river". */
   showdowns: string[];
+  /** The full table stats ("HUD"). */
+  stats?: PlayerStats;
 }
 
 export interface BotContext {
@@ -32,8 +35,10 @@ export interface BotContext {
   persona?: Persona;
   tilt?: number;
   tiltNote?: string;
-  /** How the bot itself has played this game. */
-  selfStats?: SelfStats;
+  /** How the bot itself has played this game: its table image. */
+  self?: PlayerStats;
+  /** This bot's own notes on other players, by player id. */
+  notesOn?: (id: string) => string[];
 }
 
 export type ReasoningLang = 'en' | 'zh';
@@ -49,4 +54,6 @@ export interface BotDecision {
   thoughts?: string;
   /** True when a simpler bot stood in for Claude. */
   fallback?: boolean;
+  /** Something Claude learned about another player, for its notebook. */
+  opponentNote?: { player: string; note: string };
 }

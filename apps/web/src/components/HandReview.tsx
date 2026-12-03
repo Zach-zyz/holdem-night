@@ -122,6 +122,7 @@ function ReviewBody({ review }: { review: Review }) {
                           {t.hole.map((c) => <MiniCard key={c} card={c} />)}
                         </div>
                         <p>{t.text}</p>
+                        {t.note && <div className="thought-note">📝 Note — {t.note}</div>}
                       </div>
                     )}
                   </li>

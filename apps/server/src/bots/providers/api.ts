@@ -16,16 +16,18 @@ const Decision = z.object({
   action: z.enum(['fold', 'check', 'call', 'raise']),
   raiseTo: z.number().describe('Total bet for this street when action is raise; 0 otherwise.'),
   tableTalk: z.string().describe('Short line said out loud, or empty.'),
+  notePlayer: z.string().describe('Opponent the note is about, or empty.'),
+  opponentNote: z.string().describe('One-line note for your notebook, or empty.'),
 });
 
-export async function askApi(opts: { system: string; prompt: string; model?: string; timeoutMs: number; schema?: z.ZodType }): Promise<unknown> {
+export async function askApi(opts: { system: string; prompt: string; model?: string; timeoutMs: number; schema?: z.ZodType; effort?: 'low' | 'medium' }): Promise<unknown> {
   if (!client) client = new Anthropic({ maxRetries: 0 });
   try {
     const response = await client.messages.parse(
       {
         model: opts.model ?? apiModel(),
         max_tokens: 3000,
-        output_config: { effort: 'low', format: zodOutputFormat(opts.schema ?? Decision) },
+        output_config: { effort: opts.effort ?? 'low', format: zodOutputFormat(opts.schema ?? Decision) },
         system: opts.system,
         messages: [{ role: 'user', content: opts.prompt }],
       },

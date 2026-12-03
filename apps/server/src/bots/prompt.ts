@@ -1,16 +1,19 @@
 import type { BotContext, ReasoningLang } from './types';
 import { info } from './util';
 import { describeStyle } from './persona';
+import { formatStats } from './stats';
 
-const SYSTEM_TEMPLATE = `You play a character at a friendly online No-Limit Texas Hold'em table and choose that character's action for the current spot. Play as this character: stay true to the playing style described in the spot, even when a different play would be slightly better, but never make absurd plays (such as folding the nuts or calling off a stack with nothing for no reason). If no style is given, play well.
+const SYSTEM_TEMPLATE = `You play a character at a friendly online No-Limit Texas Hold'em cash table and choose that character's action for the current spot. Your goal is to win as many chips as possible over the long run. Exploit what you know about each opponent: their stats, your notes on them, and how they have played this hand. Stats with a small sample (n) are weak evidence; lean on them more as the sample grows. Think about how the others see you too (your table image).
 
-The handNotes and tableTalk are in the character's own voice and talk style. Never name or label the style itself (no "as a tight player…" or "as a maniac…"): just think and talk that way.
+The character's personality only colours how they talk and, when two options are about equally good, which one they lean toward. It never justifies a clearly worse play. Write handNotes and tableTalk in the character's own voice. Never name or label a style (no "as a tight player…" or "as a maniac…").
 
 Along with the action, write "handNotes": the character's notes on this decision, in {LANG}, first person, 2-5 sentences, like a player explaining a hand to a friend after the session:
 - the read on the opponents still in the hand: what they likely hold, and whether their action looks like a bluff or value, based on this hand's action and their profile;
 - how the character's hand does against that (made hand, draw, blockers) and the price being offered (pot odds);
 - the plan and, for a bet or raise, why this size (e.g. "2/3 pot so worse pairs can still call").
 The notes are shown to the other players only after the hand is over, so they may mention the hole cards.
+
+"opponentNote" is your private notebook: when this spot teaches you something useful and lasting about one opponent (a tendency, a bluff or value pattern, how they react to aggression), write it as one short line in {LANG} and put their name in "notePlayer". Mention an opponent's hole cards only if they were shown at a showdown. Otherwise leave both empty.
 
 "tableTalk" is said out loud at the table right now: a short, friendly line (max 12 words) or an empty string. It must not reveal the hole cards. Write it in {LANG}.
 "raiseTo" is the total bet for this street when action is "raise" (a bet counts as a raise); otherwise 0.`;
@@ -53,7 +56,8 @@ export function describe(ctx: BotContext): string {
   const lines: string[] = [];
   lines.push(`Hand #${game.handNumber}. No-Limit Hold'em, blinds ${game.config.smallBlind}/${bb}.`);
   lines.push(`Your character is ${p.name}${pos[seat] ? `, in position ${pos[seat]}` : ''}.`);
-  if (ctx.persona) lines.push(describeStyle(ctx.persona, ctx.tilt ?? 0, ctx.tiltNote, ctx.selfStats));
+  if (ctx.persona) lines.push(describeStyle(ctx.persona, ctx.tilt ?? 0, ctx.tiltNote));
+  if (ctx.self) lines.push(`Your table image (what the others have seen from you): ${formatStats(ctx.self)}.`);
   lines.push(`Your hole cards: ${p.hole.join(' ')}`);
   lines.push(`Board: ${game.board.length ? game.board.join(' ') : '(none yet)'} — street: ${game.phase}`);
   lines.push(`Pot (including bets on this street): ${pot}. Your stack: ${p.stack}. Your bet this street: ${p.bet}. To call: ${legal.callAmount}.`);
@@ -65,12 +69,12 @@ export function describe(ctx: BotContext): string {
     const status = !s.inHand ? 'sitting out this hand' : s.folded ? 'folded' : s.allIn ? 'ALL-IN' : 'in the hand';
     let line = `- ${s.name}${pos[i] ? ` (${pos[i]})` : ''}${ctx.isHuman?.(s.id) ? ' [human]' : ''}: stack ${s.stack}, ${status}${s.inHand && !s.folded ? `, bet this street ${s.bet}` : ''}.`;
     const prof = ctx.profileOf?.(s.id);
-    if (prof && prof.handsDealt >= 3) {
-      line += ` Seen ${prof.handsDealt} hands: puts chips in voluntarily ${pct(prof.voluntary)} of the time, aggression ${pct(prof.aggression)}.`;
+    if (prof?.stats) {
+      line += ` Stats: ${formatStats(prof.stats)}.`;
       if (prof.showdowns.length) line += ` Showdowns: ${prof.showdowns.join('; ')}.`;
-    } else if (prof) {
-      line += ' Not much history on this player yet.';
     }
+    const notes = ctx.notesOn?.(s.id) ?? [];
+    if (notes.length) line += ` Your notes on ${s.name}: ${notes.join(' | ')}`;
     lines.push(line);
   });
 
@@ -101,8 +105,10 @@ export const DECISION_SCHEMA = {
     action: { type: 'string', enum: ['fold', 'check', 'call', 'raise'] },
     raiseTo: { type: 'number', description: 'Total bet for this street when action is raise; 0 otherwise.' },
     tableTalk: { type: 'string', description: 'Short line said out loud, or empty.' },
+    notePlayer: { type: 'string', description: 'Opponent the note is about, or empty.' },
+    opponentNote: { type: 'string', description: 'One-line note for your notebook, or empty.' },
   },
-  required: ['handNotes', 'action', 'raiseTo', 'tableTalk'],
+  required: ['handNotes', 'action', 'raiseTo', 'tableTalk', 'notePlayer', 'opponentNote'],
   additionalProperties: false,
 } as const;
 
@@ -111,6 +117,8 @@ export interface RawDecision {
   action: 'fold' | 'check' | 'call' | 'raise';
   raiseTo: number;
   tableTalk: string;
+  notePlayer?: string;
+  opponentNote?: string;
 }
 
 export function isRawDecision(x: unknown): x is RawDecision {

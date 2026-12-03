@@ -52,6 +52,8 @@ export interface HandThought {
   text: string;
   /** True when Claude didn't answer and a simpler bot made the decision. */
   fallback?: boolean;
+  /** A note Claude added to its notebook about another player ("Zach: …"). */
+  note?: string;
 }
 
 /** Everything that happened in a finished hand, including Claude's reasoning. */

@@ -35,6 +35,8 @@ interface ArchetypeInfo {
   talk: string;
   /** One line for the end-of-game reveal. */
   blurb: string;
+  /** Claude: which play it leans to when two options are about equally good. */
+  prefers: string;
 }
 
 export const ARCHETYPES: Record<Archetype, ArchetypeInfo> = {
@@ -44,6 +46,7 @@ export const ARCHETYPES: Record<Archetype, ArchetypeInfo> = {
     habits: 'You wait for strong hands and fold almost everything else. You rarely bluff, prefer checking and calling to betting, and only put your stack in with a very strong hand.',
     talk: 'Quiet and dry: few words, rarely says anything at all.',
     blurb: 'Waits for premium hands, rarely bluffs.',
+    prefers: 'the more cautious option: folding, or keeping the pot small',
   },
   tag: {
     label: 'TAG',
@@ -51,6 +54,7 @@ export const ARCHETYPES: Record<Archetype, ArchetypeInfo> = {
     habits: 'You play a selective range but play it hard: open-raise rather than limp, c-bet most flops, value-bet thinly, and bluff in good spots.',
     talk: 'Calm, confident and polite, a bit analytical.',
     blurb: 'Selective hands, played aggressively.',
+    prefers: 'the standard, solid line',
   },
   lag: {
     label: 'LAG',
@@ -58,6 +62,7 @@ export const ARCHETYPES: Record<Archetype, ArchetypeInfo> = {
     habits: 'You play lots of hands, especially in position, 3-bet light, and keep pressure on with bets and raises. You fire second and third barrels as bluffs when the story makes sense.',
     talk: 'Playful and needling: teases opponents, enjoys putting them to a decision.',
     blurb: 'Plays many hands and keeps up the pressure.',
+    prefers: 'the aggressive option, especially in position',
   },
   maniac: {
     label: 'Maniac',
@@ -65,6 +70,7 @@ export const ARCHETYPES: Record<Archetype, ArchetypeInfo> = {
     habits: 'You play almost any two cards, raise and re-raise constantly, overbet, and bluff big. You hate folding and love gambling for stacks.',
     talk: 'Loud and cocky: trash-talks, brags, celebrates big pots.',
     blurb: 'Raises everything, bluffs big, gambles for stacks.',
+    prefers: 'the most aggressive option: the raise or the bigger bet',
   },
   station: {
     label: 'Calling Station',
@@ -72,6 +78,7 @@ export const ARCHETYPES: Record<Archetype, ArchetypeInfo> = {
     habits: 'You love to see flops and hate to fold: you call bets with any pair or draw, rarely raise, and almost never bluff. You assume people are bluffing you.',
     talk: 'Friendly but grumbles about bad luck and suspects everyone is bluffing.',
     blurb: 'Calls too much, hates to fold, rarely raises.',
+    prefers: 'calling rather than folding',
   },
   trapper: {
     label: 'Trapper',
@@ -79,6 +86,7 @@ export const ARCHETYPES: Record<Archetype, ArchetypeInfo> = {
     habits: 'You play tight and love to slow-play strong hands: you check big hands to induce bluffs, check-raise, and flat-call raises with monsters. With medium hands you play small pots.',
     talk: 'Sly and understated: acts unsure, downplays strong hands.',
     blurb: 'Slow-plays big hands, loves the check-raise.',
+    prefers: 'slow-playing strong hands: check-calling or check-raising instead of betting out',
   },
 };
 
@@ -138,29 +146,19 @@ export function styleShift(p: Persona | undefined, tilt = 0): StyleShift {
 /** Multiply a bluff rate by the persona's bluffing (×0.2 for a Rock … ×3 for a Maniac). */
 export const bluffScale = (s: StyleShift) => Math.max(0.2, 1 + s.bluff * 4);
 
-/** How the bot did in this game so far, to keep Claude in character. */
-export interface SelfStats { hands: number; vpip: number; aggression: number }
-
-const pct = (x: number) => `${Math.round(x * 100)}%`;
-const level = (x: number, words: [string, string, string, string]) => words[Math.min(3, Math.floor(x * 4))];
-
-/** The "Your style" block of Claude's prompt. */
-export function describeStyle(p: Persona, tilt: number, tiltNote: string | undefined, self: SelfStats | undefined): string {
+/**
+ * The personality part of Claude's prompt. It only colours how the bot talks and breaks near-ties;
+ * the bot always plays to win the most chips.
+ */
+export function describeStyle(p: Persona, tilt: number, tiltNote: string | undefined): string {
   const a = ARCHETYPES[p.archetype];
-  const t = p.traits;
   const lines = [
-    `Your playing style: ${a.habits}`,
-    `In numbers: you aim to play about ${pct(p.targetVpip)} of hands; aggression ${level(t.aggression, ['low', 'moderate', 'high', 'very high'])}; bluffing ${level(t.bluffing, ['rare', 'occasional', 'frequent', 'constant'])}; willingness to risk your stack ${level(t.risk, ['low', 'moderate', 'high', 'very high'])}.`,
     `Your voice (for tableTalk and handNotes): ${a.talk}`,
+    `When two options are about equally good, you lean toward ${a.prefers}. Never choose a clearly worse play because of this.`,
   ];
-  if (self && self.hands >= 8) {
-    lines.push(
-      `So far this game you played ${pct(self.vpip)} of hands (target ~${pct(p.targetVpip)}) and your aggression is ${pct(self.aggression)} (target ~${pct(p.targetAggression)}). Adjust toward your targets.`,
-    );
-  }
   if (tilt >= 0.15) {
     lines.push(
-      `Mood: ${tiltNote ? tiltNote + ' ' : ''}You're ${tilt >= 0.5 ? 'steaming' : 'a bit rattled'} — play ${tilt >= 0.5 ? 'much' : 'somewhat'} looser and more aggressive than usual, and it may show in what you say.`,
+      `Mood: ${tiltNote ? tiltNote + ' ' : ''}You're ${tilt >= 0.5 ? 'steaming' : 'annoyed'} — it can show in what you say, but don't let it change your decisions.`,
     );
   }
   return lines.join('\n');

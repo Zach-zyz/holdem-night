@@ -84,24 +84,28 @@ export const llmBot: Bot = {
       };
     }
     try {
+      const effort = decisionEffort(ctx);
       const prompt = describe(ctx);
       const system = systemPrompt(ctx.lang);
       const raw =
         status.provider === 'api-key'
-          ? await askApi({ system, prompt, model: ctx.model, timeoutMs: timeoutMs() })
-          : await askSubscription({ system, prompt, schema: DECISION_SCHEMA, model: ctx.model, timeoutMs: timeoutMs() });
+          ? await askApi({ system, prompt, model: ctx.model, timeoutMs: timeoutMs(), effort })
+          : await askSubscription({ system, prompt, schema: DECISION_SCHEMA, model: ctx.model, timeoutMs: timeoutMs(), effort });
       if (!isRawDecision(raw)) return fallback('Claude gave an unreadable answer');
       const { legal, bb } = info(ctx);
       const chat = raw.tableTalk?.trim().slice(0, 80) || undefined;
       const thoughts = raw.handNotes.trim().slice(0, 1500);
+      const noteText = typeof raw.opponentNote === 'string' ? raw.opponentNote.trim().slice(0, 200) : '';
+      const notePlayer = typeof raw.notePlayer === 'string' ? raw.notePlayer.trim() : '';
+      const opponentNote = noteText && notePlayer ? { player: notePlayer, note: noteText } : undefined;
       switch (raw.action) {
         case 'fold':
-          return { action: legal.canCheck ? { type: 'check' } : { type: 'fold' }, chat, thoughts };
+          return { action: legal.canCheck ? { type: 'check' } : { type: 'fold' }, chat, thoughts, opponentNote };
         case 'check':
         case 'call':
-          return { action: passive(legal), chat, thoughts };
+          return { action: passive(legal), chat, thoughts, opponentNote };
         case 'raise':
-          return { action: raiseTo(legal, raw.raiseTo, bb), chat, thoughts };
+          return { action: raiseTo(legal, raw.raiseTo, bb), chat, thoughts, opponentNote };
       }
     } catch (err) {
       const msg = (err as Error).message;
@@ -111,3 +115,16 @@ export const llmBot: Bot = {
     return fallback('Claude ran into an error');
   },
 };
+
+/**
+ * How hard Claude thinks: "medium" for big decisions (a pot over 20 big blinds, or whether to go
+ * all-in or call one), "low" for the rest.
+ */
+export function decisionEffort(ctx: BotContext): 'low' | 'medium' {
+  const { p, legal, pot, bb } = info(ctx);
+  if (pot > 20 * bb) return 'medium';
+  const facingAllIn = ctx.game.seats.some((s, i) => i !== ctx.seat && s?.inHand && !s.folded && s.allIn && s.bet > p.bet);
+  const callIsAllIn = legal.callAmount > 0 && legal.callAmount >= p.stack;
+  const stackUnderPot = p.stack <= pot;
+  return facingAllIn || callIsAllIn || stackUnderPot ? 'medium' : 'low';
+}
