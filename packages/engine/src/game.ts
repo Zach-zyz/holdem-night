@@ -49,10 +49,20 @@ export interface Winner {
   cards: Card[]; // winning five cards (empty if won uncontested)
 }
 
+/** One run of the board when the players ran it twice: half of every pot goes by each board. */
+export interface RunResult {
+  board: Card[];
+  winners: Winner[];
+  hands: { seat: number; handName: string }[];
+}
+
 export interface HandResult {
+  /** Totals per player, both runs together. */
   winners: Winner[];
   showdown: boolean;
   hands: { seat: number; hole: Card[]; handName: string }[];
+  /** Present when the board was run twice. */
+  runs?: RunResult[];
 }
 
 export interface GameConfig {
@@ -81,6 +91,8 @@ export class HoldemGame {
   roundOver = false;
   handNumber = 0;
   result: HandResult | null = null;
+  /** The second board when an all-in is run twice (shares the cards dealt before the all-in). */
+  board2: Card[] | null = null;
 
   constructor(config: Partial<GameConfig> = {}) {
     this.config = { smallBlind: 10, bigBlind: 20, maxSeats: 9, ...config };
@@ -158,6 +170,7 @@ export class HoldemGame {
     this.handNumber++;
     this.result = null;
     this.board = [];
+    this.board2 = null;
     this.pot = 0;
     this.roundOver = false;
     for (const p of this.seats) {
@@ -320,6 +333,23 @@ export class HoldemGame {
     }
   }
 
+  /**
+   * All betting is over (everyone left is all-in, or all but one) and cards are still to come:
+   * the moment players may agree to run it twice.
+   */
+  isAllInRunout(): boolean {
+    if (!this.isBetting() || !this.roundOver || this.board.length >= 5) return false;
+    const live = this.livePlayers();
+    if (live.length < 2) return false;
+    return live.filter((i) => !this.seats[i]!.allIn).length <= 1;
+  }
+
+  /** Deal the rest of the hand twice; each pot is then split between the two boards. */
+  runTwice() {
+    if (!this.isAllInRunout()) throw new Error('Can only run it twice once all the betting is over');
+    this.board2 = [...this.board];
+  }
+
   /** Move to the next street (or showdown) once the betting round is over. */
   advance() {
     if (!this.roundOver || !this.isBetting()) return;
@@ -328,17 +358,12 @@ export class HoldemGame {
       this.showdown();
       return;
     }
-    this.deck.pop(); // burn
-    if (this.phase === 'preflop') {
-      this.board.push(this.deck.pop()!, this.deck.pop()!, this.deck.pop()!);
-      this.phase = 'flop';
-    } else if (this.phase === 'flop') {
-      this.board.push(this.deck.pop()!);
-      this.phase = 'turn';
-    } else {
-      this.board.push(this.deck.pop()!);
-      this.phase = 'river';
+    const count = this.phase === 'preflop' ? 3 : 1;
+    for (const b of this.board2 ? [this.board, this.board2] : [this.board]) {
+      this.deck.pop(); // burn
+      for (let k = 0; k < count; k++) b.push(this.deck.pop()!);
     }
+    this.phase = this.phase === 'preflop' ? 'flop' : this.phase === 'flop' ? 'turn' : 'river';
     this.currentBet = 0;
     this.minRaise = this.config.bigBlind;
     this.fullRaiseCount = 0;
@@ -414,37 +439,49 @@ export class HoldemGame {
     this.refundUncalled();
     this.collectBets();
     const live = this.livePlayers();
-    const values = new Map<number, HandValue>();
-    for (const i of live) {
-      const p = this.seats[i]!;
-      p.showCards = true;
-      values.set(i, evaluate([...p.hole, ...this.board]));
-    }
+    for (const i of live) this.seats[i]!.showCards = true;
+    const boards = this.board2 ? [this.board, this.board2] : [this.board];
+    const values = boards.map((b) => new Map(live.map((i) => [i, evaluate([...this.seats[i]!.hole, ...b])])));
     const pots = this.computePots();
-    const winnings = new Map<number, Winner>();
+    const runs: RunResult[] = boards.map((board) => ({ board, winners: [], hands: [] }));
+    const totals = new Map<number, Winner>();
     for (const pot of pots) {
-      const best = Math.max(...pot.eligible.map((i) => values.get(i)!.score));
-      const winners = pot.eligible.filter((i) => values.get(i)!.score === best);
-      // Odd chips go to the first winner left of the button.
-      const n = this.seats.length;
-      const dist = (i: number) => (((i - this.button - 1) % n) + n) % n;
-      winners.sort((a, b) => dist(a) - dist(b));
-      const share = Math.floor(pot.amount / winners.length);
-      let odd = pot.amount - share * winners.length;
-      for (const i of winners) {
-        const amt = share + (odd-- > 0 ? 1 : 0);
-        this.seats[i]!.stack += amt;
-        const hv = values.get(i)!;
-        const w = winnings.get(i) ?? { seat: i, amount: 0, handName: hv.name, cards: hv.cards };
-        w.amount += amt;
-        winnings.set(i, w);
-      }
+      // Run twice: the first board takes the odd chip.
+      const halves = boards.length === 2 ? [Math.ceil(pot.amount / 2), Math.floor(pot.amount / 2)] : [pot.amount];
+      halves.forEach((amount, r) => {
+        const vals = values[r];
+        const best = Math.max(...pot.eligible.map((i) => vals.get(i)!.score));
+        const winners = pot.eligible.filter((i) => vals.get(i)!.score === best);
+        // Odd chips go to the first winner left of the button.
+        const n = this.seats.length;
+        const dist = (i: number) => (((i - this.button - 1) % n) + n) % n;
+        winners.sort((a, b) => dist(a) - dist(b));
+        const share = Math.floor(amount / winners.length);
+        let odd = amount - share * winners.length;
+        for (const i of winners) {
+          const amt = share + (odd-- > 0 ? 1 : 0);
+          if (amt === 0) continue;
+          this.seats[i]!.stack += amt;
+          const hv = vals.get(i)!;
+          const add = (list: Winner[]) => {
+            const w = list.find((x) => x.seat === i);
+            if (w) w.amount += amt;
+            else list.push({ seat: i, amount: amt, handName: hv.name, cards: hv.cards });
+          };
+          add(runs[r].winners);
+          const t = totals.get(i) ?? { seat: i, amount: 0, handName: hv.name, cards: hv.cards };
+          t.amount += amt;
+          totals.set(i, t);
+        }
+      });
     }
+    for (const [r, run] of runs.entries()) run.hands = live.map((i) => ({ seat: i, handName: values[r].get(i)!.name }));
     this.pot = 0;
     this.result = {
-      winners: [...winnings.values()],
+      winners: [...totals.values()],
       showdown: true,
-      hands: live.map((i) => ({ seat: i, hole: this.seats[i]!.hole, handName: values.get(i)!.name })),
+      hands: live.map((i) => ({ seat: i, hole: this.seats[i]!.hole, handName: values[0].get(i)!.name })),
+      ...(this.board2 ? { runs } : {}),
     };
     this.endHand();
   }
@@ -473,6 +510,7 @@ export class HoldemGame {
     }
     this.pot = 0;
     this.board = [];
+    this.board2 = null;
     this.result = null;
     this.phase = 'idle';
     this.toAct = -1;

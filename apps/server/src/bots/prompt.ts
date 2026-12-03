@@ -1,7 +1,10 @@
 import type { BotContext, ReasoningLang } from './types';
 import { info } from './util';
+import { describeStyle } from './persona';
 
-const SYSTEM_TEMPLATE = `You play a character at a friendly online No-Limit Texas Hold'em table and choose that character's action for the current spot. Play well.
+const SYSTEM_TEMPLATE = `You play a character at a friendly online No-Limit Texas Hold'em table and choose that character's action for the current spot. Play as this character: stay true to the playing style described in the spot, even when a different play would be slightly better, but never make absurd plays (such as folding the nuts or calling off a stack with nothing for no reason). If no style is given, play well.
+
+The handNotes and tableTalk are in the character's own voice and talk style. Never name or label the style itself (no "as a tight player…" or "as a maniac…"): just think and talk that way.
 
 Along with the action, write "handNotes": the character's notes on this decision, in {LANG}, first person, 2-5 sentences, like a player explaining a hand to a friend after the session:
 - the read on the opponents still in the hand: what they likely hold, and whether their action looks like a bluff or value, based on this hand's action and their profile;
@@ -50,6 +53,7 @@ export function describe(ctx: BotContext): string {
   const lines: string[] = [];
   lines.push(`Hand #${game.handNumber}. No-Limit Hold'em, blinds ${game.config.smallBlind}/${bb}.`);
   lines.push(`Your character is ${p.name}${pos[seat] ? `, in position ${pos[seat]}` : ''}.`);
+  if (ctx.persona) lines.push(describeStyle(ctx.persona, ctx.tilt ?? 0, ctx.tiltNote, ctx.selfStats));
   lines.push(`Your hole cards: ${p.hole.join(' ')}`);
   lines.push(`Board: ${game.board.length ? game.board.join(' ') : '(none yet)'} — street: ${game.phase}`);
   lines.push(`Pot (including bets on this street): ${pot}. Your stack: ${p.stack}. Your bet this street: ${p.bet}. To call: ${legal.callAmount}.`);

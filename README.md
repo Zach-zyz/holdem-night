@@ -10,6 +10,9 @@ A No-Limit Texas Hold'em web app. Play against AI bots, or host a room and share
   - **Claude** – each decision is made by Claude, which reads the table (position, the hand's action, each opponent's tendencies and past showdowns) and writes down its reasoning. The reasoning stays hidden during the hand; after the hand, press **🧠 Review** to see it street by street. Runs on your Claude subscription or an API key.
 - **Multiplayer rooms** for 2–9 players. The host gets a room code and invite link, can fill empty seats with bots, and starts the game.
 - Full rules: blinds, min-raise, all-ins, side pots, split pots, and heads-up blind order.
+- **Bot personalities**: every bot gets a secret random style (Rock, TAG, LAG, Maniac, Calling Station or Trapper) and can tilt after big losses; the styles are revealed when the game ends.
+- **Two game types**: a **cash table** (rebuy any time; a broke bot buys back in, and Claude bots decide how many buy-ins from their losses and the stacks at the table) or **knockout** (no rebuys; players who lose their chips are out, and the summary shows finishing places).
+- **Run it twice**: after an all-in with cards still to come, the players in it can choose to run the board once or twice. Anyone choosing once (or not answering within 15 seconds) means once; if everyone picks twice, the rest of the board is dealt twice and every pot, side pots included, is split in half, one half per board (an odd chip goes to the first run).
 - Animations: chips fly to the bet line, into the pot, and to the winner; folded cards spin into the muck; cards are dealt and flip over.
 - A 30-second turn timer, reconnect after refresh or network drop, rebuys, sound effects with mute, and keyboard shortcuts (F fold, C check/call, R raise).
 - Works on phones and desktops.
@@ -32,7 +35,7 @@ The server reaches Claude through the Claude Agent SDK (which runs Claude Code w
 
 **With an API key** — set `ANTHROPIC_API_KEY`. If it is set, it is used instead of the subscription (works on hosted deploys too).
 
-`LLM_MODEL` picks the model: `sonnet` by default on the subscription, `claude-sonnet-5-5` with an API key. `LLM_TIMEOUT_MS` (default 45000) is how long a decision may take; after that, or on any error, that decision is made by the Medium bot and the review says so.
+The Claude model is picked per game when you set it up (Haiku 5.5, Sonnet 5.5, Opus 5.5 or Fable 5.2), and can be changed from the ⚙ menu during the game. `LLM_MODEL` sets the default (Sonnet 5.5 if unset; short names like `opus` work). `LLM_TIMEOUT_MS` (default 45000) is how long a decision may take; after that, or on any error, that decision is made by the Medium bot and the review says so.
 
 ## Tests
 ```bash

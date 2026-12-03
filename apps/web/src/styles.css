@@ -219,7 +219,13 @@ input:focus, select:focus { border-color: var(--gold); }
   .felt-inner { border-radius: 150px; }
 }
 
-.board { position: absolute; translate: -50% -50%; display: flex; gap: clamp(4px, 0.6vw, 8px); perspective: 600px; }
+.boards { position: absolute; translate: -50% -50%; display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.board { position: relative; display: flex; gap: clamp(4px, 0.6vw, 8px); perspective: 600px; }
+.boards.two .board-slot { width: calc(var(--card-w) * 0.78); }
+.run-label {
+  position: absolute; right: calc(100% + 6px); top: 50%; translate: 0 -50%;
+  font-size: 0.66rem; font-weight: 800; color: var(--gold); white-space: nowrap; letter-spacing: 0.03em;
+}
 .board-slot {
   width: var(--card-w); aspect-ratio: 5 / 7; border-radius: calc(var(--card-w) * 0.1);
   border: 1.5px dashed rgba(255, 255, 255, 0.12);
@@ -565,6 +571,23 @@ input.num { margin-top: 0.5rem; text-align: center; font-weight: 700; }
 .shown { display: flex; flex-direction: column; gap: 0.3rem; }
 .shown-row { display: flex; align-items: center; gap: 0.6rem; }
 .shown-row > span:first-child { min-width: 70px; }
+.persona { margin-top: 0.4rem; }
+.persona-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; }
+.style-chip {
+  font-size: 0.72rem; font-weight: 800; letter-spacing: 0.02em; padding: 0.12rem 0.5rem;
+  border-radius: 999px; background: rgba(255, 255, 255, 0.1); color: #fff;
+}
+.style-chip.rock { background: #5b6472; }
+.style-chip.tag { background: #2f6fb3; }
+.style-chip.lag { background: #8a4fc4; }
+.style-chip.maniac { background: #c8402f; }
+.style-chip.station { background: #2f8f6a; }
+.style-chip.trapper { background: #a77b1f; }
+.tilt-tag { font-size: 0.72rem; font-weight: 700; color: #ff9a7a; }
+.trait-bars { display: flex; flex-wrap: wrap; gap: 0.3rem 0.9rem; margin-top: 0.3rem; }
+.trait { display: flex; align-items: center; gap: 0.35rem; font-size: 0.7rem; color: var(--muted); }
+.trait i { display: block; width: 64px; height: 5px; border-radius: 3px; background: rgba(255, 255, 255, 0.12); overflow: hidden; }
+.trait b { display: block; height: 100%; background: var(--gold); border-radius: 3px; }
 .summary-reviews { margin: 1rem 0 0.5rem; }
 .review-chips { display: flex; flex-wrap: wrap; gap: 0.35rem; }
 
@@ -633,3 +656,19 @@ input.num { margin-top: 0.5rem; text-align: center; font-weight: 700; }
   .game-line { flex-wrap: wrap; }
   .account-chip { top: 8px; right: 8px; }
 }
+.settings-menu .segmented.models { display: grid; grid-template-columns: 1fr 1fr; }
+
+/* ───────── Run it twice, table news ───────── */
+.run-choice {
+  margin: 0 auto 0.25rem; display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap; justify-content: center;
+  background: rgba(227, 179, 65, 0.14); border: 1px solid rgba(227, 179, 65, 0.6);
+  padding: 0.4rem 0.6rem 0.4rem 0.9rem; border-radius: 999px; font-size: 0.85rem; z-index: 20;
+}
+.run-choice b { color: var(--gold); }
+.run-choice.twice { background: rgba(90, 170, 255, 0.14); border-color: rgba(90, 170, 255, 0.6); }
+.toasts { position: fixed; top: 3.4rem; left: 0.75rem; z-index: 60; display: flex; flex-direction: column; gap: 0.35rem; align-items: flex-start; pointer-events: none; }
+.toast {
+  background: rgba(10, 16, 13, 0.92); border: 1px solid rgba(255, 255, 255, 0.15); border-radius: 999px;
+  padding: 0.35rem 0.9rem; font-size: 0.85rem; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.4); max-width: 90vw;
+}
+.format-desc { margin-top: 0.3rem; }

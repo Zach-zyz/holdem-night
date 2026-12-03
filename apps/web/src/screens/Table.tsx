@@ -7,6 +7,7 @@ import { formatChips } from '../components/Chips';
 import { ChipPile, playerStacks, tableDenoms } from '../components/Chip';
 import { ActionBar } from '../components/ActionBar';
 import { api, reasoningLangPref, type ReasoningLang } from '../net/socket';
+import { ModelPicker } from '../components/ModelPicker';
 import { sound } from '../sound';
 import { voice, callout } from '../voice';
 import { BuyInModal } from '../components/BuyInModal';
@@ -182,6 +183,7 @@ export function Table({ view, onLeave }: { view: TableView; onLeave: () => void 
   const result = view.phase === 'complete' ? view.result : null;
   const winners = new Set(result?.winners.map((w) => w.seat) ?? []);
   const winningCards = result?.showdown ? result.winners.flatMap((w) => w.cards) : [];
+  const runs = result?.runs ?? null;
   const handNames = new Map(result?.hands.map((h) => [h.seat, h.handName]) ?? []);
 
   // What a bet in front of a player is: a blind, a call, a bet/raise or an all-in.
@@ -211,7 +213,7 @@ export function Table({ view, onLeave }: { view: TableView; onLeave: () => void 
   const [buyInDismissed, setBuyInDismissed] = useState(false);
   const [buyInOpen, setBuyInOpen] = useState(false); // opened from the "Buy chips" button at any time
   useEffect(() => { if (!broke) setBuyInDismissed(false); }, [broke]);
-  const showBuyIn = (buyInOpen && !!me && !view.ended) || (broke && !buyInDismissed && (view.phase === 'idle' || view.phase === 'complete' || me!.folded || !me!.inHand));
+  const showBuyIn = (buyInOpen && !!me && !view.ended) || (view.format === 'cash' && broke && !buyInDismissed && (view.phase === 'idle' || view.phase === 'complete' || me!.folded || !me!.inHand));
   const gameOver = view.started && view.phase === 'idle' && withChips.length < 2 && !broke;
 
   // Ending the game: vs AI it ends at once (after a confirm); with friends everyone must agree.
@@ -302,14 +304,15 @@ export function Table({ view, onLeave }: { view: TableView; onLeave: () => void 
                           </button>
                         ))}
                       </div>
-                      <div className="muted small">{canSetLang ? 'Applies from Claude’s next decision.' : 'Only the host can change this.'}</div>
+                      <ModelPicker value={view.claudeModel} disabled={!canSetLang} onChange={(m) => api.setClaudeModel(m)} />
+                      <div className="muted small">{canSetLang ? 'Changes apply from Claude’s next decision.' : 'Only the host can change these.'}</div>
                     </>
                   )}
                 </motion.div>
               )}
             </AnimatePresence>
           </div>
-          {me && view.started && (
+          {me && view.started && view.format === 'cash' && (
             <button className="btn small ghost buy-btn" onClick={() => setBuyInOpen(true)} title="Buy more chips">+ Chips</button>
           )}
           <button className={`btn small ${iVoted ? 'primary' : 'ghost'}`} onClick={onEndClick}>
@@ -331,6 +334,9 @@ export function Table({ view, onLeave }: { view: TableView; onLeave: () => void 
         )}
       </AnimatePresence>
 
+      <RunChoice view={view} />
+      <Toasts events={view.events} />
+
       <div className={`table-area ${crowded ? 'crowded' : ''}`} ref={areaRef}>
         <div className="felt">
           <div className="felt-inner" />
@@ -338,29 +344,33 @@ export function Table({ view, onLeave }: { view: TableView; onLeave: () => void 
 
         {size.w > 0 && (
           <>
-            {/* Community cards */}
-            <div className="board" style={{ left: centerPx.x, top: centerPx.y }}>
-              {[0, 1, 2, 3, 4].map((i) => {
-                const c = view.board[i];
+            {/* Community cards: one board, or two when an all-in is run twice */}
+            <div className={`boards ${view.board2 ? 'two' : ''}`} style={{ left: centerPx.x, top: centerPx.y }}>
+              {(view.board2 ? [view.board, view.board2] : [view.board]).map((cards, r) => {
+                const win = runs ? runs[r]?.winners.flatMap((w) => w.cards) ?? [] : winningCards;
                 return (
-                  <div key={i} className="board-slot">
-                    <AnimatePresence>
-                      {c && (
-                        <motion.div
-                          key={`${view.handNumber}-${c}`}
-                          initial={{ rotateY: 90, y: -16, opacity: 0 }}
-                          animate={{ rotateY: 0, y: 0, opacity: 1 }}
-                          exit={{ opacity: 0, scale: 0.8, transition: { duration: 0.3 } }}
-                          transition={{ duration: 0.35, delay: i < 3 ? i * 0.12 : 0 }}
-                        >
-                          <Card
-                            card={c}
-                            highlight={winningCards.includes(c)}
-                            dim={winningCards.length > 0 && !winningCards.includes(c)}
-                          />
-                        </motion.div>
-                      )}
-                    </AnimatePresence>
+                  <div key={r} className="board">
+                    {view.board2 && <span className="run-label">Run {r + 1}</span>}
+                    {[0, 1, 2, 3, 4].map((i) => {
+                      const c = cards[i];
+                      return (
+                        <div key={i} className="board-slot">
+                          <AnimatePresence>
+                            {c && (
+                              <motion.div
+                                key={`${view.handNumber}-${r}-${c}`}
+                                initial={{ rotateY: 90, y: -16, opacity: 0 }}
+                                animate={{ rotateY: 0, y: 0, opacity: 1 }}
+                                exit={{ opacity: 0, scale: 0.8, transition: { duration: 0.3 } }}
+                                transition={{ duration: 0.35, delay: i < 3 ? i * 0.12 : 0 }}
+                              >
+                                <Card card={c} highlight={win.includes(c)} dim={win.length > 0 && !win.includes(c)} />
+                              </motion.div>
+                            )}
+                          </AnimatePresence>
+                        </div>
+                      );
+                    })}
                   </div>
                 );
               })}
@@ -496,21 +506,27 @@ export function Table({ view, onLeave }: { view: TableView; onLeave: () => void 
               {result && (
                 <motion.div
                   className="result-banner"
-                  style={{ left: centerPx.x, top: centerPx.y - size.h * 0.16 }}
+                  style={{ left: centerPx.x, top: centerPx.y - size.h * (view.board2 ? 0.255 : 0.16) }}
                   initial={{ opacity: 0, y: 10, scale: 0.9 }}
                   animate={{ opacity: 1, y: 0, scale: 1 }}
                   exit={{ opacity: 0 }}
                   transition={{ delay: 0.5 }}
                 >
-                  {result.winners.map((w) => {
-                    const name = w.seat === view.mySeat ? 'You' : view.seats[w.seat]?.name ?? 'Player';
-                    return (
-                      <div key={w.seat}>
-                        <b>{name}</b> {w.seat === view.mySeat ? 'win' : 'wins'} {formatChips(w.amount)}
-                        {w.handName && <span className="muted"> · {w.handName}</span>}
-                      </div>
-                    );
-                  })}
+                  {(runs ?? [{ winners: result.winners }]).map((run, r) => (
+                    <div key={r}>
+                      {runs && <span className="muted">Run {r + 1}: </span>}
+                      {run.winners.map((w, k) => {
+                        const name = w.seat === view.mySeat ? 'You' : view.seats[w.seat]?.name ?? 'Player';
+                        return (
+                          <span key={w.seat}>
+                            {k > 0 && ' · '}
+                            <b>{name}</b> {w.seat === view.mySeat ? 'win' : 'wins'} {formatChips(w.amount)}
+                            {w.handName && <span className="muted"> · {w.handName}</span>}
+                          </span>
+                        );
+                      })}
+                    </div>
+                  ))}
                 </motion.div>
               )}
             </AnimatePresence>
@@ -574,6 +590,75 @@ export function Table({ view, onLeave }: { view: TableView; onLeave: () => void 
             </motion.div>
           </motion.div>
         )}
+      </AnimatePresence>
+    </div>
+  );
+}
+
+/** After an all-in: run the board once or twice. Anyone saying once makes it once. */
+function RunChoice({ view }: { view: TableView }) {
+  const rc = view.runChoice;
+  const me = view.seats[view.mySeat];
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    if (!rc || rc.decided) return;
+    setNow(Date.now());
+    const t = setInterval(() => setNow(Date.now()), 250);
+    return () => clearInterval(t);
+  }, [rc]);
+  if (!rc || view.phase === 'complete') return null;
+  const nameOf = (id: string) => (id === me?.id ? 'You' : view.seats.find((s) => s?.id === id)?.name ?? 'Player');
+  const mine = me ? rc.votes[me.id] : undefined;
+  const canVote = !!me && rc.voters.includes(me.id) && !mine && !rc.decided;
+  const onceBy = rc.voters.filter((id) => rc.votes[id] === 'once').map(nameOf);
+  return (
+    <AnimatePresence>
+      <motion.div className={`run-choice ${rc.decided ?? 'open'}`} initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }}>
+        {rc.decided ? (
+          <span>
+            {rc.decided === 'twice' ? <><b>Running it twice</b> — half of each pot goes to each board</> : <><b>Running it once</b>{onceBy.length ? ` (${onceBy.join(', ')} chose once)` : ' (no answer in time)'}</>}
+          </span>
+        ) : (
+          <>
+            <span>
+              <b>All in!</b> Run it once or twice?{' '}
+              <span className="muted">
+                {rc.voters.map((id) => `${nameOf(id)}: ${rc.votes[id] ?? '…'}`).join(' · ')} · {Math.max(0, Math.ceil((rc.deadline - now) / 1000))}s
+              </span>
+            </span>
+            {canVote && (
+              <span className="row gap">
+                <button className="btn small" onClick={() => api.runChoice(false)}>Once</button>
+                <button className="btn small primary" onClick={() => api.runChoice(true)}>Twice</button>
+              </span>
+            )}
+          </>
+        )}
+      </motion.div>
+    </AnimatePresence>
+  );
+}
+
+/** Table news (rebuys, knockouts) for a few seconds each. */
+function Toasts({ events }: { events: TableView['events'] }) {
+  const [shown, setShown] = useState<TableView['events']>([]);
+  const seen = useRef(new Set<number>());
+  useEffect(() => {
+    const fresh = events.filter((e) => !seen.current.has(e.id));
+    if (!fresh.length) return;
+    fresh.forEach((e) => seen.current.add(e.id));
+    setShown((s) => [...s, ...fresh]);
+    const t = setTimeout(() => setShown((s) => s.filter((e) => !fresh.includes(e))), 5000);
+    return () => clearTimeout(t);
+  }, [events]);
+  return (
+    <div className="toasts">
+      <AnimatePresence>
+        {shown.map((e) => (
+          <motion.div key={e.id} className="toast" initial={{ opacity: 0, y: -8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}>
+            {e.text}
+          </motion.div>
+        ))}
       </AnimatePresence>
     </div>
   );

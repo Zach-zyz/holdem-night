@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import type { Difficulty, TableView } from '@poker/engine';
 import { api, reasoningLangPref, type Stakes } from '../net/socket';
+import { ModelPicker } from '../components/ModelPicker';
+import { FormatPicker } from '../components/FormatPicker';
 import { StakesPicker, stakesError } from '../components/StakesPicker';
 
 export function Lobby({ view, onLeave }: { view: TableView; onLeave: () => void }) {
@@ -90,8 +92,15 @@ export function Lobby({ view, onLeave }: { view: TableView; onLeave: () => void 
           </div>
         )}
 
+        <FormatPicker
+          value={view.format}
+          disabled={!isHost}
+          onChange={(format) => run(api.updateSettings({ startingStack: view.startingStack, smallBlind: view.smallBlind, bigBlind: view.bigBlind, format }))}
+        />
+
         {players.some((p) => p!.isBot && p!.difficulty === 'llm') && (
           <>
+            <ModelPicker value={view.claudeModel} disabled={!isHost} onChange={(m) => run(api.setClaudeModel(m))} />
             <div className="section-label">Claude's reasoning language</div>
             <div className="segmented">
               {(['en', 'zh'] as const).map((l) => (

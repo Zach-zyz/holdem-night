@@ -4,6 +4,8 @@ import type { Difficulty } from '@poker/engine';
 import { api, reasoningLangPref, type ReasoningLang, type Stakes } from '../net/socket';
 import { StakesPicker, defaultStakes, stakesError } from '../components/StakesPicker';
 import { useName } from '../useName';
+import { ModelPicker, claudeModelPref } from '../components/ModelPicker';
+import { FormatPicker, formatPref } from '../components/FormatPicker';
 
 const LEVELS: { id: Difficulty; title: string; desc: string }[] = [
   { id: 'easy', title: 'Easy', desc: 'Loose and passive. Calls too much, rarely bluffs.' },
@@ -24,22 +26,23 @@ interface LlmInfo {
 function llmLine(llm: LlmInfo | null) {
   if (!llm || llm.state === 'checking') return 'Checking your Claude login…';
   if (llm.available && llm.provider === 'mock') return 'Test mode: canned reasoning, no Claude calls';
-  if (llm.available) return llm.provider === 'api-key' ? `Uses the server's API key · ${llm.model}` : `Uses your Claude subscription · ${cap(llm.model ?? 'sonnet')}`;
+  if (llm.available) return llm.provider === 'api-key' ? "Uses the server's API key" : 'Uses your Claude subscription';
   if (llm.state === 'public') return 'Only available when you run the game on your own computer';
   if (llm.state === 'needs-login') return 'Not logged in to Claude on this computer';
   return "Claude isn't reachable right now";
 }
-const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
 
 export function AiSetup({ onBack, onEntered }: { onBack: () => void; onEntered: (code: string, id: string) => void }) {
   const [name] = useName();
   const [bots, setBots] = useState(3);
   const [difficulty, setDifficulty] = useState<Difficulty>('medium');
   const [lang, setLang] = useState<ReasoningLang>(reasoningLangPref.get());
+  const [format, setFormat] = useState(formatPref.get());
   const [stakes, setStakes] = useState<Stakes>(() => {
     try { return JSON.parse(localStorage.getItem('poker.stakes') || '') as Stakes; } catch { return defaultStakes(); }
   });
   const [llm, setLlm] = useState<LlmInfo | null>(null);
+  const [model, setModel] = useState<string>(claudeModelPref.get() ?? '');
   const [rechecking, setRechecking] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -48,7 +51,10 @@ export function AiSetup({ onBack, onEntered }: { onBack: () => void; onEntered: 
     setRechecking(recheck);
     return fetch(`/api/config${recheck ? '?recheck=1' : ''}`)
       .then((r) => r.json())
-      .then((c) => setLlm(c.llm ?? { available: !!c.llmAvailable }))
+      .then((c) => {
+        setLlm(c.llm ?? { available: !!c.llmAvailable });
+        setModel((m) => m || c.defaultModel || 'claude-sonnet-5-5');
+      })
       .catch(() => setLlm({ available: false, state: 'error', message: 'Could not reach the server' }))
       .finally(() => setRechecking(false));
   };
@@ -60,7 +66,7 @@ export function AiSetup({ onBack, onEntered }: { onBack: () => void; onEntered: 
     localStorage.setItem('poker.stakes', JSON.stringify(stakes));
     setBusy(true);
     reasoningLangPref.set(lang);
-    const res = await api.createRoom({ name, mode: 'ai', bots, difficulty, reasoningLang: lang, ...stakes });
+    const res = await api.createRoom({ name, mode: 'ai', bots, difficulty, reasoningLang: lang, claudeModel: model || undefined, format, ...stakes });
     setBusy(false);
     if (res.ok) onEntered(res.code!, res.playerId!);
     else setError(res.error ?? 'Could not start game');
@@ -113,6 +119,7 @@ export function AiSetup({ onBack, onEntered }: { onBack: () => void; onEntered: 
 
         {difficulty === 'llm' && (
           <>
+            {llm?.provider !== 'mock' && <ModelPicker value={model} onChange={setModel} />}
             <div className="section-label">Claude's reasoning language</div>
             <div className="segmented">
               <button className={lang === 'en' ? 'on' : ''} onClick={() => setLang('en')}>English</button>
@@ -120,6 +127,8 @@ export function AiSetup({ onBack, onEntered }: { onBack: () => void; onEntered: 
             </div>
           </>
         )}
+
+        <FormatPicker value={format} onChange={setFormat} />
 
         <StakesPicker value={stakes} onChange={(s) => { setStakes(s); setError(''); }} />
 

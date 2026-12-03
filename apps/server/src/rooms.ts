@@ -1,9 +1,11 @@
 import { randomInt, randomUUID } from 'node:crypto';
 import type { Server } from 'socket.io';
-import { HoldemGame, buildView, type Action, type Difficulty, type HandReview, type SummaryRow, type TableView } from '@poker/engine';
+import { HoldemGame, buildView, claudeModel, DEFAULT_CLAUDE_MODEL, type Action, type Difficulty, type HandReview, type SummaryRow, type TableView, type GameFormat } from '@poker/engine';
 import { bots, llmAvailable } from './bots';
 import { positionNames } from './bots/prompt';
 import type { OpponentProfile, ReasoningLang } from './bots/types';
+import { nextTilt, randomPersona, reveal, type Persona } from './bots/persona';
+import { claudeRebuy, ruleRebuy, type RebuyDecision } from './bots/rebuy';
 import type { GameRecord, VoiceSet } from './accounts';
 
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no I, O, 0, 1
@@ -15,7 +17,9 @@ const MAX_STACK = 10_000_000;
 const MAX_LOGS = 100;
 /** With friends: once someone is ready for the next hand, the others get this long to join in. */
 const NEXT_HAND_GRACE_MS = 15_000;
-const newStats = () => ({ hands: 0, decisions: 0, voluntary: 0, aggressive: 0 });
+/** How long players get to choose between running an all-in once or twice. */
+const RUN_CHOICE_MS = 15_000;
+const newStats = () => ({ hands: 0, decisions: 0, voluntary: 0, aggressive: 0, vpipHands: 0, calls: 0 });
 
 const rng = () => randomInt(0, 2 ** 32) / 2 ** 32;
 const rand = (lo: number, hi: number) => lo + Math.random() * (hi - lo);
@@ -28,8 +32,15 @@ interface Member {
   difficulty?: Difficulty;
   connected: boolean;
   chat: string | null;
-  stats: { hands: number; decisions: number; voluntary: number; aggressive: number };
+  stats: { hands: number; decisions: number; voluntary: number; aggressive: number; vpipHands: number; calls: number };
   disconnectTimer?: NodeJS.Timeout;
+  /** A bot's playing style (kept secret until the game ends) and its mood. */
+  persona?: Persona;
+  tilt?: number;
+  tiltNote?: string;
+  tiltEvents?: number;
+  /** Claude's reasoning about its last rebuy, added to the next hand's review. */
+  rebuyThought?: string;
   /** Set when the player is logged in to an account. */
   account?: MemberAccount;
 }
@@ -53,6 +64,8 @@ interface Ledger {
   userId?: string;
   /** Saved to the player's history already. */
   recorded?: boolean;
+  /** Knockout: finishing place once out. */
+  place?: number;
 }
 
 export interface Settings {
@@ -61,7 +74,14 @@ export interface Settings {
   bigBlind: number;
   /** Language Claude writes its hand notes in. */
   reasoningLang: ReasoningLang;
+  /** Model the Claude bots use. */
+  claudeModel: string;
+  /** Cash table or knockout. */
+  format: GameFormat;
 }
+
+/** The server's default model: LLM_MODEL if it names one of the choices, else Sonnet. */
+export const defaultClaudeModel = () => claudeModel(process.env.LLM_MODEL) ?? DEFAULT_CLAUDE_MODEL;
 
 export interface CreateOptions extends Partial<Settings> {
   name: string;
@@ -79,7 +99,8 @@ export function validateSettings(s: Partial<Settings>): Settings {
   if (bigBlind < smallBlind) throw new Error('Big blind must be at least the small blind');
   if (bigBlind * 2 > startingStack) throw new Error('Starting chips must be at least 2 big blinds');
   const reasoningLang: ReasoningLang = s.reasoningLang === 'zh' ? 'zh' : 'en';
-  return { startingStack, smallBlind, bigBlind, reasoningLang };
+  const format: GameFormat = s.format === 'knockout' ? 'knockout' : 'cash';
+  return { startingStack, smallBlind, bigBlind, reasoningLang, claudeModel: claudeModel(s.claudeModel) ?? defaultClaudeModel(), format };
 }
 
 /**
@@ -134,6 +155,12 @@ export class Room {
   /** The hand being played. Its Claude thoughts never leave the server until it's finished. */
   private current: HandReview | null = null;
   lastActivity = Date.now();
+  /** After an all-in: once or twice. */
+  private runChoice: { hand: number; voters: string[]; votes: Map<string, 'once' | 'twice'>; deadline: number; decided: 'once' | 'twice' | null; decidedAt?: number } | null = null;
+  /** Bots deciding how much to rebuy; the next hand waits for them. */
+  private rebuying = new Set<string>();
+  private events: { id: number; text: string; at: number }[] = [];
+  private eventId = 0;
 
   constructor(private io: Server, code: string, opts: CreateOptions, hostId: string) {
     this.code = code;
@@ -169,7 +196,11 @@ export class Room {
     const used = new Set([...this.ledger.values()].map((m) => m.name));
     const pool = BOT_NAMES.filter((n) => !used.has(n));
     const name = pool[randomInt(0, pool.length)] ?? `Bot ${this.members.size + 1}`;
-    this.seatMember({ id: randomUUID(), name, socketId: null, isBot: true, difficulty, connected: true, chat: null, stats: newStats() });
+    const taken = [...this.members.values()].flatMap((m) => (m.persona ? [m.persona.archetype] : []));
+    this.seatMember({
+      id: randomUUID(), name, socketId: null, isBot: true, difficulty, connected: true, chat: null, stats: newStats(),
+      persona: randomPersona(Math.random, taken), tilt: 0, tiltEvents: 0,
+    });
   }
 
   removeSeat(seat: number) {
@@ -195,6 +226,14 @@ export class Room {
   /** Claude's reasoning language can be changed at any time; it applies from the next decision. */
   setReasoningLang(lang: string) {
     this.settings = { ...this.settings, reasoningLang: lang === 'zh' ? 'zh' : 'en' };
+    this.broadcast();
+  }
+
+  /** The Claude bots' model can be changed at any time too; it applies from the next decision. */
+  setClaudeModel(model: string) {
+    const m = claudeModel(model);
+    if (!m) throw new Error('Unknown model');
+    this.settings = { ...this.settings, claudeModel: m };
     this.broadcast();
   }
 
@@ -305,6 +344,7 @@ export class Room {
    */
   rebuy(id: string, amount: number) {
     if (this.ended) throw new Error('The game has ended');
+    if (this.settings.format === 'knockout') throw new Error('No rebuys in a knockout game');
     const seat = this.game.seatOf(id);
     const s = this.game.seats[seat];
     if (!s) throw new Error('Not seated');
@@ -389,15 +429,24 @@ export class Room {
     this.applyPending();
     this.ended = true;
     this.turnDeadline = null;
+    // The bots' styles are revealed now that the game is over.
+    const personas = new Map([...this.members.values()].flatMap((m) => (m.persona ? [[m.id, reveal(m.persona, m.tiltEvents ?? 0)] as const] : [])));
     const rows: SummaryRow[] = [...this.ledger.values()].map((l) => {
       const seat = this.game.seatOf(l.id);
       const final = seat >= 0 ? this.game.seats[seat]!.stack : l.finalStack ?? 0;
       return {
         id: l.id, name: l.name, isBot: l.isBot, buyIn: l.buyIn, final, net: final - l.buyIn,
         handsWon: l.handsWon, biggestPot: l.biggestPot, left: seat < 0,
+        persona: personas.get(l.id),
       };
     });
-    rows.sort((a, b) => b.net - a.net);
+    if (this.settings.format === 'knockout') {
+      // Players still in rank by chips, ahead of those knocked out.
+      const alive = rows.filter((r) => !this.ledger.get(r.id)?.place && r.final > 0).sort((a, b) => b.final - a.final);
+      alive.forEach((r, k) => (r.place = k + 1));
+      for (const r of rows) r.place ??= this.ledger.get(r.id)?.place ?? alive.length + 1;
+      rows.sort((a, b) => a.place! - b.place! || b.net - a.net);
+    } else rows.sort((a, b) => b.net - a.net);
     this.summary = rows;
     for (const r of rows) {
       const l = this.ledger.get(r.id);
@@ -426,6 +475,12 @@ export class Room {
     if (m && (action.type === 'call' || action.type === 'raise')) {
       m.stats.voluntary++;
       if (action.type === 'raise') m.stats.aggressive++;
+      else if (facingBet) m.stats.calls++;
+      // VPIP: put money in voluntarily preflop, counted once per hand.
+      if (street === 'preflop' && !this.vpipSeen.has(m.id) && (action.type === 'raise' || facingBet)) {
+        this.vpipSeen.add(m.id);
+        m.stats.vpipHands++;
+      }
     } else if (m && action.type === 'fold' && facingBet) {
       m.stats.voluntary++;
     }
@@ -435,7 +490,10 @@ export class Room {
 
   // ───────────── Hand log & Claude's reasoning ─────────────
 
+  private vpipSeen = new Set<string>();
+
   private beginHand() {
+    this.vpipSeen.clear();
     const g = this.game;
     const n = g.seats.length;
     const dealt = g.seats.map((p, i) => (p?.inHand ? i : -1)).filter((i) => i >= 0);
@@ -459,6 +517,13 @@ export class Room {
       winners: [],
       shown: [],
     };
+    // A Claude bot's reasoning about its rebuy shows up in this hand's review.
+    for (const pl of this.current.players) {
+      const m = this.members.get(pl.id);
+      if (!m?.rebuyThought) continue;
+      this.current.thoughts.push({ street: 'preflop', seat: pl.seat, name: pl.name, hole: [], board: [], label: 'Rebuy', text: m.rebuyThought });
+      m.rebuyThought = undefined;
+    }
     for (const [seat, kind] of [[g.sbSeat, 'SB'], [g.bbSeat, 'BB']] as const) {
       const p = g.seats[seat];
       if (p && p.bet > 0) this.current.actions.push({ street: 'preflop', seat, name: p.name, label: `Posts ${kind} ${p.bet}`, amount: p.bet });
@@ -487,12 +552,36 @@ export class Room {
     const log = this.current;
     if (!log || log.handNumber !== g.handNumber || !g.result) return;
     log.board = [...g.board];
+    if (g.board2) log.board2 = [...g.board2];
     const names = new Map(g.result.hands.map((h) => [h.seat, h.handName]));
     log.winners = g.result.winners.map((w) => ({ seat: w.seat, name: g.seats[w.seat]?.name ?? '?', amount: w.amount, handName: names.get(w.seat) ?? null }));
     log.shown = g.result.showdown ? g.result.hands.map((h) => ({ seat: h.seat, name: g.seats[h.seat]?.name ?? '?', hole: [...h.hole], handName: h.handName })) : [];
     this.logs.set(log.handNumber, log);
     this.current = null;
+    this.updateMoods(log);
     while (this.logs.size > MAX_LOGS) this.logs.delete(this.logs.keys().next().value!);
+  }
+
+  /** Bots' tilt after a hand: big losses rattle them (some styles more than others), wins calm them. */
+  private updateMoods(log: HandReview) {
+    const g = this.game;
+    const winners = new Set(log.winners.map((w) => w.seat));
+    const winnerNames = [...new Set(log.winners.map((w) => w.name))].join(' and ');
+    const showed = new Set(log.shown.map((s) => s.seat));
+    for (const pl of log.players) {
+      const m = this.members.get(pl.id);
+      if (!m?.persona) continue;
+      const net = (g.seats[pl.seat]?.stack ?? 0) - pl.startStack;
+      const before = m.tilt ?? 0;
+      const r = nextTilt(before, m.persona, {
+        net, startStack: pl.startStack, bigBlind: log.bigBlind, showdown: showed.has(pl.seat), won: winners.has(pl.seat),
+      });
+      m.tilt = r.tilt;
+      if (r.tilted) {
+        m.tiltEvents = (m.tiltEvents ?? 0) + 1;
+        m.tiltNote = `Last hand (#${log.handNumber}) you lost ${-net} chips to ${winnerNames}${showed.has(pl.seat) ? ' at showdown' : ''}.`;
+      } else if (m.tilt < 0.1) m.tiltNote = undefined;
+    }
   }
 
   /** A finished hand's full log, Claude's reasoning included. Refuses the hand still being played. */
@@ -545,11 +634,128 @@ export class Room {
       l.handsWon++;
       l.biggestPot = Math.max(l.biggestPot, w.amount);
     }
+    if (this.settings.format === 'knockout') this.knockOut();
+    else for (const m of this.members.values()) if (m.isBot) this.maybeBotRebuy(m);
+  }
+
+  private notify(text: string) {
+    this.events.push({ id: ++this.eventId, text, at: Date.now() });
+    if (this.events.length > 10) this.events.shift();
+  }
+
+  /** Knockout: players left with no chips are out. Several out in one hand: the bigger starting stack places higher. */
+  private knockOut() {
+    const g = this.game;
+    const starts = new Map((this.current ?? this.logs.get(g.handNumber))?.players.map((p) => [p.id, p.startStack]) ?? []);
+    const out = g.seats.filter((s) => s && s.stack === 0 && !this.ledger.get(s.id)?.place).map((s) => s!.id);
+    if (!out.length) return;
+    const alive = g.seats.filter((s) => s && s.stack > 0).length;
+    out.sort((a, b) => (starts.get(b) ?? 0) - (starts.get(a) ?? 0));
+    out.forEach((id, k) => {
+      const l = this.ledger.get(id);
+      if (!l) return;
+      l.place = alive + k + 1;
+      l.finalStack = 0;
+      this.notify(`${l.name} is out in ${ordinal(l.place)} place`);
+    });
+  }
+
+  /** Knockout is over when one player is left, or (with humans) when every human is out. */
+  private knockoutOver() {
+    if (this.settings.format !== 'knockout') return false;
+    const alive = this.game.seats.filter((s) => s && s.stack > 0);
+    if (alive.length <= 1) return true;
+    const humans = this.humans();
+    return humans.length > 0 && !humans.some((m) => alive.some((s) => s!.id === m.id));
+  }
+
+  /** Cash table: a broke bot buys back in, choosing how many buy-ins. */
+  private maybeBotRebuy(m: Member) {
+    const g = this.game;
+    const seat = g.seatOf(m.id);
+    const s = g.seats[seat];
+    const l = this.ledger.get(m.id);
+    if (!s || !l || s.stack > 0 || this.rebuying.has(m.id) || this.ended) return;
+    const buyIn = this.settings.startingStack;
+    const spot = {
+      name: m.name,
+      buyIn,
+      bigBlind: this.settings.bigBlind,
+      totalBoughtIn: l.buyIn,
+      buyInsSoFar: Math.max(1, Math.round(l.buyIn / buyIn)),
+      handsPlayed: l.handsPlayed,
+      others: g.seats.filter((o) => o && o.id !== m.id && o.stack > 0).map((o) => ({ name: o!.name, stack: o!.stack, isHuman: !this.members.get(o!.id)?.isBot })),
+      persona: m.persona,
+      tilt: m.tilt ?? 0,
+      maxBuyIns: Math.max(1, Math.floor(MAX_STACK / buyIn)),
+    };
+    this.rebuying.add(m.id);
+    const done = (d: RebuyDecision) => {
+      this.rebuying.delete(m.id);
+      if (this.ended || !this.members.has(m.id) || g.seatOf(m.id) < 0) return;
+      const amount = d.buyIns * buyIn;
+      try {
+        this.rebuy(m.id, amount);
+      } catch {
+        return;
+      }
+      this.notify(`${m.name} rebuys ${d.buyIns > 1 ? `${d.buyIns} buy-ins` : ''}${d.buyIns > 1 ? ' (' : ''}${amount.toLocaleString()}${d.buyIns > 1 ? ')' : ''}${d.tableTalk ? ` — “${d.tableTalk}”` : ''}`);
+      if (d.reason) m.rebuyThought = `Rebuy for ${amount.toLocaleString()} (${d.buyIns} buy-in${d.buyIns > 1 ? 's' : ''}): ${d.reason}`;
+      this.broadcast();
+    };
+    if (m.difficulty === 'llm') {
+      claudeRebuy(spot, { lang: this.settings.reasoningLang, model: this.settings.claudeModel }).then(done, () => done(ruleRebuy(spot)));
+    } else done(ruleRebuy(spot));
+  }
+
+  // ───────────── Run it twice ─────────────
+
+  /** Bots: careful styles like to cut the variance. */
+  private botWantsTwice(m: Member) {
+    const risk = m.persona?.traits.risk ?? 0.5;
+    return Math.random() < 0.2 + (1 - risk) * 0.6;
+  }
+
+  private openRunChoice() {
+    const g = this.game;
+    const live = g.livePlayers();
+    for (const i of live) g.seats[i]!.showCards = true; // all-in: cards face up
+    const rc = { hand: g.handNumber, voters: live.map((i) => g.seats[i]!.id), votes: new Map<string, 'once' | 'twice'>(), deadline: Date.now() + RUN_CHOICE_MS, decided: null };
+    this.runChoice = rc;
+    for (const id of rc.voters) {
+      const m = this.members.get(id);
+      if (!m || (!m.isBot && !m.connected)) rc.votes.set(id, 'once');
+      else if (m.isBot) rc.votes.set(id, this.botWantsTwice(m) ? 'twice' : 'once');
+    }
+    this.settleRunChoice();
+  }
+
+  /** Anyone choosing once (or not answering in time) means once; everyone choosing twice means twice. */
+  private settleRunChoice(timedOut = false) {
+    const rc = this.runChoice;
+    if (!rc || rc.decided || rc.hand !== this.game.handNumber) return;
+    const votes = rc.voters.map((id) => rc.votes.get(id));
+    if (votes.includes('once') || timedOut) rc.decided = 'once';
+    else if (votes.every((v) => v === 'twice')) {
+      rc.decided = 'twice';
+      this.game.runTwice();
+    }
+    if (rc.decided) rc.decidedAt = Date.now();
+  }
+
+  chooseRun(id: string, twice: boolean) {
+    const rc = this.runChoice;
+    if (!rc || rc.hand !== this.game.handNumber || rc.decided) throw new Error('Nothing to choose right now');
+    if (!rc.voters.includes(id)) throw new Error('You are not in this all-in');
+    if (rc.votes.has(id)) return;
+    rc.votes.set(id, twice ? 'twice' : 'once');
+    this.settleRunChoice();
+    this.schedule();
   }
 
   /** Vs AI the table waits while the human player is broke and deciding whether to buy in. */
   private waitingForBuyIn() {
-    if (this.mode !== 'ai') return false;
+    if (this.mode !== 'ai' || this.settings.format === 'knockout') return false;
     return this.humans().some((m) => {
       const s = this.game.seats[this.game.seatOf(m.id)];
       return s && s.stack === 0;
@@ -593,7 +799,22 @@ export class Room {
       const deal = () => {
         this.nextReady.clear();
         this.nextDeadline = null;
+        if (this.rebuying.size) {
+          later(500, deal); // a bot is still deciding how much to rebuy
+          return;
+        }
+        if (this.knockoutOver()) {
+          this.endGame();
+          return;
+        }
         for (const m of this.members.values()) m.chat = null;
+        // Knockout: bots that are out leave the table.
+        if (this.settings.format === 'knockout') {
+          for (const m of [...this.members.values()]) {
+            const seat = g.seatOf(m.id);
+            if (m.isBot && seat >= 0 && g.seats[seat]!.stack === 0) g.stand(seat);
+          }
+        }
         this.applyPending();
         if (this.waitingForBuyIn()) {
           this.broadcast(); // resumes when the player buys in or ends the game
@@ -614,10 +835,21 @@ export class Room {
         else if (this.nextDeadline !== null) later(Math.max(0, this.nextDeadline - Date.now()), deal);
       }
     } else if (g.roundOver) {
-      later(1000, () => {
-        g.advance();
-        this.schedule();
-      });
+      if (g.isAllInRunout() && this.runChoice?.hand !== g.handNumber) this.openRunChoice();
+      const rc = this.runChoice?.hand === g.handNumber ? this.runChoice : null;
+      if (rc && !rc.decided) {
+        later(Math.max(0, rc.deadline - Date.now()), () => {
+          this.settleRunChoice(true);
+          this.schedule();
+        });
+      } else {
+        // Give the table a moment to see the choice before the cards come.
+        const justDecided = rc?.decidedAt && Date.now() - rc.decidedAt < 500;
+        later(justDecided ? 2000 : 1000, () => {
+          g.advance();
+          this.schedule();
+        });
+      }
     } else if (g.toAct >= 0) {
       const s = g.seats[g.toAct]!;
       const m = this.members.get(s.id);
@@ -637,6 +869,15 @@ export class Room {
             profileOf: this.profileOf,
             isHuman: (pid) => !this.members.get(pid)?.isBot,
             lang: this.settings.reasoningLang,
+            model: this.settings.claudeModel,
+            persona: m.persona,
+            tilt: m.tilt ?? 0,
+            tiltNote: m.tiltNote,
+            selfStats: {
+              hands: m.stats.hands,
+              vpip: m.stats.hands ? m.stats.vpipHands / m.stats.hands : 0,
+              aggression: m.stats.aggressive + m.stats.calls ? m.stats.aggressive / (m.stats.aggressive + m.stats.calls) : 0,
+            },
           });
           if (v !== this.version || g.toAct !== seat) return;
           const wait = Math.max(400, thinkTime(g, seat, decision.action) - (Date.now() - started));
@@ -693,6 +934,14 @@ export class Room {
         nextVoters: this.nextVoters(),
         nextDeadline: this.nextDeadline,
         reasoningLang: this.settings.reasoningLang,
+        claudeModel: this.settings.claudeModel,
+        format: this.settings.format,
+        places: Object.fromEntries([...this.ledger.values()].flatMap((l) => (l.place ? [[l.id, l.place]] : []))),
+        runChoice:
+          this.runChoice && this.runChoice.hand === this.game.handNumber && this.game.phase !== 'idle'
+            ? { voters: this.runChoice.voters, votes: Object.fromEntries(this.runChoice.votes), deadline: this.runChoice.deadline, decided: this.runChoice.decided }
+            : null,
+        events: this.events.filter((e) => Date.now() - e.at < 8000).map(({ id, text }) => ({ id, text })),
         turnDeadline: this.turnDeadline,
         turnSeconds: TURN_SECONDS,
         hostId: this.hostId,
@@ -712,6 +961,12 @@ export class Room {
     this.version++;
     for (const m of this.members.values()) if (m.disconnectTimer) clearTimeout(m.disconnectTimer);
   }
+}
+
+function ordinal(n: number) {
+  const s = ['th', 'st', 'nd', 'rd'];
+  const v = n % 100;
+  return n + (s[(v - 20) % 10] || s[v] || s[0]);
 }
 
 function cleanName(name: string) {

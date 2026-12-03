@@ -1,5 +1,5 @@
 import { io } from 'socket.io-client';
-import type { Action, Difficulty, HandReview } from '@poker/engine';
+import type { Action, Difficulty, GameFormat, HandReview } from '@poker/engine';
 
 export const socket = io({ autoConnect: true, transports: ['websocket', 'polling'] });
 
@@ -26,9 +26,10 @@ function call(event: string, payload: unknown = {}): Promise<AckRes> {
 }
 
 export const api = {
-  createRoom: (o: { name: string; mode: 'ai' | 'human'; bots?: number; difficulty?: Difficulty; reasoningLang?: ReasoningLang } & Partial<Stakes>) =>
+  createRoom: (o: { name: string; mode: 'ai' | 'human'; bots?: number; difficulty?: Difficulty; reasoningLang?: ReasoningLang; claudeModel?: string; format?: GameFormat } & Partial<Stakes>) =>
     call('createRoom', o),
-  updateSettings: (s: Stakes) => call('updateSettings', s),
+  updateSettings: (s: Partial<Stakes> & { format?: GameFormat }) => call('updateSettings', s),
+  runChoice: (twice: boolean) => call('runChoice', { twice }),
   voteEnd: (want: boolean) => call('voteEnd', { want }),
   joinRoom: (o: { code: string; name?: string; playerId?: string }) => call('joinRoom', o),
   addBot: (difficulty: Difficulty) => call('addBot', { difficulty }),
@@ -39,6 +40,7 @@ export const api = {
   handReview: (handNumber: number) => call('handReview', { handNumber }),
   nextHand: () => call('nextHand'),
   setReasoningLang: (lang: ReasoningLang) => call('setReasoningLang', { lang }),
+  setClaudeModel: (model: string) => call('setClaudeModel', { model }),
   leave: () => call('leaveRoom'),
 };
 

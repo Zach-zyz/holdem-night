@@ -75,11 +75,12 @@ export const llmBot: Bot = {
     if (status.provider === 'mock') {
       const d = mediumBot.decide(ctx) as BotDecision;
       const { legal, pot } = info(ctx);
+      const tag = ctx.persona ? `[mock ${ctx.persona.archetype}${(ctx.tilt ?? 0) >= 0.15 ? ' tilted' : ''}]` : '[mock]';
       return {
         ...d,
         thoughts: zh
-          ? `[mock] 底池 ${pot}，${legal.callAmount ? `需要跟注 ${legal.callAmount}` : '前面都过牌了'}。我的判断：目前还没人表现出真正的强牌，所以我选择 ${label(ctx, d)}。`
-          : `[mock] Pot is ${pot}, ${legal.callAmount ? `${legal.callAmount} to call` : 'checked to me'}. My read: nobody has shown real strength yet, so I'll ${label(ctx, d).toLowerCase()}.`,
+          ? `${tag} 底池 ${pot}，${legal.callAmount ? `需要跟注 ${legal.callAmount}` : '前面都过牌了'}。我的判断：目前还没人表现出真正的强牌，所以我选择 ${label(ctx, d)}。`
+          : `${tag} Pot is ${pot}, ${legal.callAmount ? `${legal.callAmount} to call` : 'checked to me'}. My read: nobody has shown real strength yet, so I'll ${label(ctx, d).toLowerCase()}.`,
       };
     }
     try {
@@ -87,8 +88,8 @@ export const llmBot: Bot = {
       const system = systemPrompt(ctx.lang);
       const raw =
         status.provider === 'api-key'
-          ? await askApi({ system, prompt, timeoutMs: timeoutMs() })
-          : await askSubscription({ system, prompt, schema: DECISION_SCHEMA, timeoutMs: timeoutMs() });
+          ? await askApi({ system, prompt, model: ctx.model, timeoutMs: timeoutMs() })
+          : await askSubscription({ system, prompt, schema: DECISION_SCHEMA, model: ctx.model, timeoutMs: timeoutMs() });
       if (!isRawDecision(raw)) return fallback('Claude gave an unreadable answer');
       const { legal, bb } = info(ctx);
       const chat = raw.tableTalk?.trim().slice(0, 80) || undefined;

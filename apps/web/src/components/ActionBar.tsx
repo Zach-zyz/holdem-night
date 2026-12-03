@@ -103,6 +103,14 @@ export function ActionBar({ view, onBuyIn }: { view: TableView; onBuyIn: () => v
 
   if (view.phase === 'complete' && view.nextVoters.includes(me.id)) return <NextHandBar view={view} />;
 
+  if (me.stack === 0 && (!me.inHand || me.folded) && view.format === 'knockout') {
+    const place = view.places[me.id];
+    return (
+      <div className="action-bar">
+        <span className="muted">You're out{place ? ` — ${ordinal(place)} place` : ''}. You can keep watching.</span>
+      </div>
+    );
+  }
   if (me.stack === 0 && (!me.inHand || me.folded)) {
     return (
       <div className="action-bar">
@@ -247,4 +255,10 @@ export function NextHandBar({ view }: { view: TableView }) {
       {error && <span className="error">{error}</span>}
     </div>
   );
+}
+
+export function ordinal(n: number) {
+  const s = ['th', 'st', 'nd', 'rd'];
+  const v = n % 100;
+  return n + (s[(v - 20) % 10] || s[v] || s[0]);
 }

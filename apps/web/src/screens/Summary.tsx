@@ -33,6 +33,34 @@ function NetChips({ net, unit, delay }: { net: number; unit: number; delay: numb
   );
 }
 
+/** A bot's playing style, kept secret during the game and revealed here. */
+function PersonaReveal({ persona, delay }: { persona: NonNullable<SummaryRow['persona']>; delay: number }) {
+  const bars: [string, number][] = [
+    ['Loose', persona.traits.looseness],
+    ['Aggressive', persona.traits.aggression],
+    ['Bluffs', persona.traits.bluffing],
+  ];
+  return (
+    <motion.div className="persona" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay }}>
+      <div className="persona-head">
+        <span className={`style-chip ${persona.archetype}`}>{persona.label}</span>
+        <span className="muted tiny">{persona.blurb}</span>
+        {persona.tiltEvents > 0 && (
+          <span className="tilt-tag">😤 Tilted {persona.tiltEvents}× this game</span>
+        )}
+      </div>
+      <div className="trait-bars">
+        {bars.map(([name, v]) => (
+          <div key={name} className="trait">
+            <span>{name}</span>
+            <i><motion.b initial={{ width: 0 }} animate={{ width: `${Math.round(v * 100)}%` }} transition={{ delay: delay + 0.15, duration: 0.5 }} /></i>
+          </div>
+        ))}
+      </div>
+    </motion.div>
+  );
+}
+
 export function Summary({ view, onLeave, onPlayAgain }: { view: TableView; onLeave: () => void; onPlayAgain?: () => void }) {
   const rows: SummaryRow[] = view.summary ?? [];
   const myId = view.seats[view.mySeat]?.id;
@@ -60,7 +88,7 @@ export function Summary({ view, onLeave, onPlayAgain }: { view: TableView; onLea
               animate={{ opacity: 1, x: 0 }}
               transition={{ delay: i * 0.12 }}
             >
-              <div className="rank">{i === 0 && r.net > 0 ? '🏆' : i + 1}</div>
+              <div className="rank">{r.place !== undefined ? (r.place === 1 ? '🏆' : r.place) : i === 0 && r.net > 0 ? '🏆' : i + 1}</div>
               <div className={`avatar sm ${r.isBot ? 'bot' : ''}`}>{r.isBot ? '🤖' : r.name[0]?.toUpperCase()}</div>
               <div className="who">
                 <div className="name">
@@ -72,6 +100,7 @@ export function Summary({ view, onLeave, onPlayAgain }: { view: TableView; onLea
                   Bought {formatChips(r.buyIn)} · Ended with {formatChips(r.final)} · Won {r.handsWon} hand{r.handsWon === 1 ? '' : 's'}
                   {r.biggestPot > 0 && ` · Best pot ${formatChips(r.biggestPot)}`}
                 </div>
+                {r.persona && <PersonaReveal persona={r.persona} delay={0.5 + i * 0.12} />}
               </div>
               <NetChips net={r.net} unit={unit} delay={0.3 + i * 0.12} />
               <div className={`net ${r.net > 0 ? 'pos' : r.net < 0 ? 'neg' : ''}`}>

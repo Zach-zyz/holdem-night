@@ -9,7 +9,7 @@ import type { Action, Difficulty, HandReview } from '@poker/engine';
 const envFile = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../.env');
 if (existsSync(envFile)) process.loadEnvFile(envFile);
 
-import { RoomManager, type MemberAccount, type Room } from './rooms';
+import { RoomManager, defaultClaudeModel, type MemberAccount, type Room } from './rooms';
 import { openDb } from './db';
 import { Accounts, AuthError, VOICE_KEYS, type User } from './accounts';
 import { llmStatus, refreshLlmStatus } from './bots';
@@ -107,7 +107,7 @@ app.get('/api/config', async (req, res) => {
   // Re-check the Claude login when asked (e.g. after the player just logged in), else use the cached result.
   await Promise.race([refreshLlmStatus(req.query.recheck === '1'), new Promise((r) => setTimeout(r, 15000))]);
   const llm = llmStatus();
-  res.json({ llmAvailable: llm.available, llm, accounts: db ? db.kind : null });
+  res.json({ llmAvailable: llm.available, llm, defaultModel: defaultClaudeModel(), accounts: db ? db.kind : null });
 });
 refreshLlmStatus(); // check the Claude login in the background at start-up
 app.use('/api', (_req, res) => res.status(404).json({ error: 'Not found' }));
@@ -165,6 +165,8 @@ io.on('connection', (socket) => {
           smallBlind: Number(opts?.smallBlind) || undefined,
           bigBlind: Number(opts?.bigBlind) || undefined,
           reasoningLang: opts?.reasoningLang === 'zh' ? 'zh' : 'en',
+          claudeModel: opts?.claudeModel,
+          format: opts?.format === 'knockout' ? 'knockout' : 'cash',
         },
         socket.id,
         account,
@@ -223,6 +225,8 @@ io.on('connection', (socket) => {
         smallBlind: Number(opts?.smallBlind) || undefined,
         bigBlind: Number(opts?.bigBlind) || undefined,
         reasoningLang: opts?.reasoningLang === 'zh' || opts?.reasoningLang === 'en' ? opts.reasoningLang : room.settings.reasoningLang,
+        claudeModel: opts?.claudeModel ?? room.settings.claudeModel,
+        format: opts?.format === 'knockout' || opts?.format === 'cash' ? opts.format : room.settings.format,
       });
       room.schedule();
       ack?.({ ok: true });
@@ -274,6 +278,23 @@ io.on('connection', (socket) => {
       if (!room || !playerId) throw new Error('Not in a room');
       if (room.mode === 'human' && !isHost()) throw new Error('Only the host can change this');
       room.setReasoningLang(String(opts?.lang));
+      ack?.({ ok: true });
+    }),
+  );
+
+  socket.on('runChoice', (opts: any, ack?: Ack) =>
+    guard(ack, () => {
+      if (!room || !playerId) throw new Error('Not in a room');
+      room.chooseRun(playerId, opts?.twice === true);
+      ack?.({ ok: true });
+    }),
+  );
+
+  socket.on('setClaudeModel', (opts: any, ack?: Ack) =>
+    guard(ack, () => {
+      if (!room || !playerId) throw new Error('Not in a room');
+      if (room.mode === 'human' && !isHost()) throw new Error('Only the host can change this');
+      room.setClaudeModel(String(opts?.model));
       ack?.({ ok: true });
     }),
   );

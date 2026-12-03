@@ -18,14 +18,14 @@ const Decision = z.object({
   tableTalk: z.string().describe('Short line said out loud, or empty.'),
 });
 
-export async function askApi(opts: { system: string; prompt: string; timeoutMs: number }): Promise<unknown> {
+export async function askApi(opts: { system: string; prompt: string; model?: string; timeoutMs: number; schema?: z.ZodType }): Promise<unknown> {
   if (!client) client = new Anthropic({ maxRetries: 0 });
   try {
     const response = await client.messages.parse(
       {
-        model: apiModel(),
+        model: opts.model ?? apiModel(),
         max_tokens: 3000,
-        output_config: { effort: 'low', format: zodOutputFormat(Decision) },
+        output_config: { effort: 'low', format: zodOutputFormat(opts.schema ?? Decision) },
         system: opts.system,
         messages: [{ role: 'user', content: opts.prompt }],
       },

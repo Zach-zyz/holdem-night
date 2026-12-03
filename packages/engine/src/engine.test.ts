@@ -159,3 +159,57 @@ describe('raise names', () => {
     expect(raise(900)).toBe('3-Bet');
   });
 });
+
+describe('run it twice', () => {
+  it('deals two boards from the all-in and splits every pot between them', () => {
+    for (let t = 0; t < 200; t++) {
+      const g = setup([1000, 600, 1000]);
+      g.startHand();
+      const total = g.totalChips();
+      // Preflop: everyone all-in (a side pot between the two big stacks).
+      g.act(g.toAct, { type: 'raise', amount: 1000 });
+      while (!g.roundOver) g.act(g.toAct, { type: 'call' });
+      expect(g.isAllInRunout()).toBe(true);
+      g.runTwice();
+      g.runToCompletion();
+      expect(g.phase).toBe('complete');
+      const runs = g.result!.runs!;
+      expect(runs).toHaveLength(2);
+      expect(runs[0].board).toHaveLength(5);
+      expect(runs[1].board).toHaveLength(5);
+      expect(new Set([...runs[0].board, ...runs[1].board]).size).toBe(10); // all different cards
+      const perRun = runs.map((r) => r.winners.reduce((a, w) => a + w.amount, 0));
+      expect(perRun[0] + perRun[1]).toBe(2600);
+      expect(perRun[0] - perRun[1]).toBeLessThanOrEqual(1); // half each (odd chips to the first run)
+      expect(g.totalChips()).toBe(total);
+    }
+  });
+
+  it('shares the cards dealt before the all-in', () => {
+    const g = setup([1000, 1000]);
+    g.startHand();
+    g.act(g.toAct, { type: 'call' });
+    g.act(g.toAct, { type: 'check' });
+    g.advance(); // flop
+    g.act(g.toAct, { type: 'raise', amount: 980 });
+    g.act(g.toAct, { type: 'call' });
+    expect(g.isAllInRunout()).toBe(true);
+    const flop = [...g.board];
+    g.runTwice();
+    g.runToCompletion();
+    expect(g.result!.runs![0].board.slice(0, 3)).toEqual(flop);
+    expect(g.result!.runs![1].board.slice(0, 3)).toEqual(flop);
+    expect(g.result!.runs![1].board.slice(3)).not.toEqual(g.result!.runs![0].board.slice(3));
+  });
+
+  it('is not offered while someone can still bet', () => {
+    const g = setup([1000, 1000, 1000]);
+    g.startHand();
+    g.act(g.toAct, { type: 'call' });
+    g.act(g.toAct, { type: 'call' });
+    g.act(g.toAct, { type: 'check' });
+    expect(g.roundOver).toBe(true);
+    expect(g.isAllInRunout()).toBe(false);
+    expect(() => g.runTwice()).toThrow();
+  });
+});

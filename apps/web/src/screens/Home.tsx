@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
 import { api, reasoningLangPref } from '../net/socket';
+import { claudeModelPref } from '../components/ModelPicker';
+import { formatPref } from '../components/FormatPicker';
 import { useName } from '../useName';
 import { Card } from '../components/Card';
 import { useAccount } from '../net/account';
@@ -23,7 +25,7 @@ export function Home({ onPlayAi, onEntered, onProfile }: { onPlayAi: () => void;
   const host = async () => {
     if (needName()) return;
     setBusy(true);
-    const res = await api.createRoom({ name, mode: 'human', reasoningLang: reasoningLangPref.get() });
+    const res = await api.createRoom({ name, mode: 'human', reasoningLang: reasoningLangPref.get(), claudeModel: claudeModelPref.get() ?? undefined, format: formatPref.get() });
     setBusy(false);
     if (res.ok) onEntered(res.code!, res.playerId!);
     else setError(res.error ?? 'Could not create room');

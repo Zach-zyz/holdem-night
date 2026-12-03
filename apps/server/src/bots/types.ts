@@ -1,4 +1,5 @@
 import type { Action, HandLogAction, HoldemGame } from '@poker/engine';
+import type { Persona, SelfStats } from './persona';
 
 /** What a bot can know about an opponent from watching them play. */
 export interface OpponentProfile {
@@ -25,6 +26,14 @@ export interface BotContext {
   isHuman?: (id: string) => boolean;
   /** Language for Claude's hand notes and table talk. Default English. */
   lang?: ReasoningLang;
+  /** Claude model id for the Claude bot. */
+  model?: string;
+  /** The bot's playing style and current mood. */
+  persona?: Persona;
+  tilt?: number;
+  tiltNote?: string;
+  /** How the bot itself has played this game. */
+  selfStats?: SelfStats;
 }
 
 export type ReasoningLang = 'en' | 'zh';

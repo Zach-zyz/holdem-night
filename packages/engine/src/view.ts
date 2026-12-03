@@ -63,6 +63,8 @@ export interface HandReview {
   actions: HandLogAction[];
   thoughts: HandThought[];
   board: Card[];
+  /** The second board, when the all-in was run twice. */
+  board2?: Card[];
   winners: { seat: number; name: string; amount: number; handName: string | null }[];
   shown: { seat: number; name: string; hole: Card[]; handName: string }[];
 }
@@ -77,6 +79,16 @@ export interface SummaryRow {
   handsWon: number;
   biggestPot: number;
   left: boolean;
+  /** Knockout games: finishing place (1 = winner). */
+  place?: number;
+  /** A bot's playing style, revealed when the game ends. */
+  persona?: {
+    archetype: string;
+    label: string;
+    blurb: string;
+    traits: { looseness: number; aggression: number; bluffing: number; risk: number; tiltProne: number };
+    tiltEvents: number;
+  };
 }
 
 /** Room-level fields the server adds on top of the game state. */
@@ -99,6 +111,16 @@ export interface RoomExtra {
   nextDeadline: number | null;
   /** Language Claude writes its hand notes in. */
   reasoningLang: 'en' | 'zh';
+  /** Model the Claude bots use (an id from CLAUDE_MODELS). */
+  claudeModel: string;
+  /** Cash table (rebuys allowed; broke bots buy back in) or knockout (broke players are out). */
+  format: GameFormat;
+  /** Knockout: places of players already out, by id. */
+  places: Record<string, number>;
+  /** After an all-in: who may choose to run the board once or twice, and what they chose. */
+  runChoice: RunChoiceView | null;
+  /** Recent table news (rebuys, knockouts) for a toast, newest last. */
+  events: { id: number; text: string }[];
   /** Chips bought during a hand, added to the stack when the next hand starts, by id. */
   pendingBuyIns: Record<string, number>;
   /** Total chips each player has bought (starting stack + rebuys), by id. */
@@ -113,6 +135,8 @@ export interface TableView extends RoomExtra {
   phase: Phase;
   handNumber: number;
   board: Card[];
+  /** The second board when an all-in is run twice. */
+  board2: Card[] | null;
   pot: number;
   /** Pot + all bets currently on the table. */
   totalPot: number;
@@ -129,6 +153,17 @@ export interface TableView extends RoomExtra {
   mySeat: number;
   legal: LegalActions | null;
   result: HandResult | null;
+}
+
+export type GameFormat = 'cash' | 'knockout';
+
+export interface RunChoiceView {
+  /** Players in the all-in who get a say. */
+  voters: string[];
+  votes: Record<string, 'once' | 'twice'>;
+  deadline: number;
+  /** Once anyone says once it's once; twice only if everyone says twice. */
+  decided: 'once' | 'twice' | null;
 }
 
 export interface SeatMeta {
@@ -176,6 +211,7 @@ export function buildView(
     phase: game.phase,
     handNumber: game.handNumber,
     board: game.board,
+    board2: game.board2,
     pot: game.pot,
     totalPot: game.pot + bets,
     button: game.button,

@@ -64,7 +64,8 @@ function ReviewBody({ review }: { review: Review }) {
   const pos = new Map(review.players.map((p) => [p.seat, p.position]));
   const claude = new Set(review.players.filter((p) => p.difficulty === 'llm').map((p) => p.seat));
   // Pair each thought with the action it produced, in order.
-  const pending = [...review.thoughts];
+  const rebuys = review.thoughts.filter((t) => t.label === 'Rebuy');
+  const pending = review.thoughts.filter((t) => t.label !== 'Rebuy');
   const takeThought = (seat: number, street: string): HandThought | null => {
     const i = pending.findIndex((t) => t.seat === seat && t.street === street);
     return i < 0 ? null : pending.splice(i, 1)[0];
@@ -78,6 +79,20 @@ function ReviewBody({ review }: { review: Review }) {
           <span key={p.seat}>{i > 0 && ', '}{p.name} <span className="pos">{p.position}</span></span>
         ))}
       </div>
+
+      {rebuys.length > 0 && (
+        <section className="review-street">
+          <div className="street-head"><b>Before the hand</b></div>
+          <ol className="review-actions">
+            {rebuys.map((t, i) => (
+              <li key={i} className="has-thought">
+                <div className="act-line"><span className="who">{t.name}</span><span className="what">Rebuy</span></div>
+                <div className="thought"><p>{t.text}</p></div>
+              </li>
+            ))}
+          </ol>
+        </section>
+      )}
 
       {STREETS.map((st) => {
         const acts = review.actions.filter((a) => a.street === st.id);
@@ -118,6 +133,16 @@ function ReviewBody({ review }: { review: Review }) {
       })}
 
       <section className="review-result">
+        {review.board2 && (
+          <div className="shown">
+            {[review.board, review.board2].map((b, r) => (
+              <div key={r} className="shown-row">
+                <span>Run {r + 1}</span>
+                <span className="mini-board">{b.map((c) => <MiniCard key={c} card={c} />)}</span>
+              </div>
+            ))}
+          </div>
+        )}
         {review.winners.map((w) => (
           <div key={w.seat}>🏆 <b>{w.name}</b> wins {formatChips(w.amount)}{w.handName && <span className="muted"> · {w.handName}</span>}</div>
         ))}
