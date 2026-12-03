@@ -1,0 +1,458 @@
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
+import type { TableView } from '@poker/engine';
+import { Seat } from '../components/Seat';
+import { Card } from '../components/Card';
+import { formatChips } from '../components/Chips';
+import { ChipPile, playerStacks, tableDenoms } from '../components/Chip';
+import { ActionBar } from '../components/ActionBar';
+import { api } from '../net/socket';
+import { sound } from '../sound';
+import { BuyInModal } from '../components/BuyInModal';
+import { HandReview } from '../components/HandReview';
+
+type Pt = { x: number; y: number };
+interface SlotGeom { seat: Pt; stack: Pt; bet: Pt; dealer: Pt }
+const g = (seat: [number, number], stack: [number, number], bet: [number, number], dealer: [number, number]): SlotGeom => ({
+  seat: { x: seat[0], y: seat[1] }, stack: { x: stack[0], y: stack[1] }, bet: { x: bet[0], y: bet[1] }, dealer: { x: dealer[0], y: dealer[1] },
+});
+// Per-slot positions in % of the table area. Slot 0 is always "me" (bottom centre).
+// A player's own chips sit beside their plate on the rail; bets sit further in, toward the pot.
+// Stack and bet points are the bottom-centre of the chip pile.
+const WIDE: SlotGeom[] = [
+  g([50, 86], [64.5, 90], [39, 75], [35.5, 85]),
+  g([9, 64], [24, 71], [31, 59], [12, 52]),
+  g([13, 20], [27.5, 27], [33, 39], [16, 33]),
+  g([50, 9], [64.5, 13], [50, 31], [35.5, 10]),
+  g([87, 20], [72.5, 27], [67, 39], [84, 33]),
+  g([91, 64], [76, 71], [69, 59], [88, 52]),
+];
+const TALL: SlotGeom[] = [
+  g([50, 87], [78, 96], [33, 76], [26, 89]),
+  g([14, 66], [17, 84], [32, 57], [33, 71]),
+  g([14, 30], [36, 33], [33, 40], [33, 23]),
+  g([50, 11], [79, 15], [50, 29], [24, 11]),
+  g([86, 30], [64, 33], [67, 40], [67, 23]),
+  g([86, 66], [83, 84], [68, 57], [67, 71]),
+];
+// A full ring (7–9 players): two bottom corners, two seats on each side, two at the top.
+const WIDE9: SlotGeom[] = [
+  g([50, 87], [63, 92], [57, 73], [40, 80]),
+  g([21, 82], [32, 88], [30, 68], [24, 71]),
+  g([7, 52], [8, 71], [20, 54], [16, 42]),
+  g([11, 18], [23, 23], [25, 36], [12, 31]),
+  g([36, 8], [47, 12], [39, 29], [29, 18]),
+  g([64, 8], [75, 12], [61, 29], [56, 18]),
+  g([89, 18], [89, 33], [75, 36], [79, 26]),
+  g([93, 52], [92, 71], [80, 54], [84, 42]),
+  g([79, 82], [90, 89], [70, 68], [76, 71]),
+];
+const TALL9: SlotGeom[] = [
+  g([50, 88], [78, 96], [35, 77], [24, 91]),
+  g([12, 72], [12, 87], [30, 71], [28, 66]),
+  g([12, 50], [12, 65], [28, 58], [28, 45]),
+  g([12, 27], [12, 42], [30, 34], [28, 22]),
+  g([33, 10], [33, 26], [42, 34], [16, 7]),
+  g([67, 10], [67, 26], [58, 34], [84, 7]),
+  g([88, 27], [88, 42], [70, 34], [72, 22]),
+  g([88, 50], [88, 65], [72, 58], [72, 45]),
+  g([88, 72], [88, 87], [70, 71], [72, 66]),
+];
+// Which layout slots to use for N players, so the table looks balanced.
+const SLOTS: Record<number, number[]> = {
+  1: [0], 2: [0, 3], 3: [0, 2, 4], 4: [0, 1, 3, 5], 5: [0, 1, 2, 4, 5], 6: [0, 1, 2, 3, 4, 5],
+  7: [0, 1, 2, 4, 5, 7, 8], 8: [0, 1, 2, 3, 4, 5, 7, 8], 9: [0, 1, 2, 3, 4, 5, 6, 7, 8],
+};
+const CENTER = { x: 50, y: 46 };
+const POT = { x: 50, y: 63 };
+
+interface Flight {
+  id: number;
+  from: { x: number; y: number };
+  to: { x: number; y: number };
+  amount: number;
+  delay: number;
+  collect?: boolean;
+}
+
+let flightId = 0;
+
+export function Table({ view, onLeave }: { view: TableView; onLeave: () => void }) {
+  const areaRef = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState({ w: 0, h: 0 });
+  const [flights, setFlights] = useState<Flight[]>([]);
+  const [muted, setMuted] = useState(sound.muted);
+  const prevRef = useRef<TableView | null>(null);
+
+  useLayoutEffect(() => {
+    const el = areaRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setSize({ w: el.clientWidth, h: el.clientHeight }));
+    ro.observe(el);
+    setSize({ w: el.clientWidth, h: el.clientHeight });
+    return () => ro.disconnect();
+  }, []);
+
+  const n = view.seats.length;
+  const mySeat = view.mySeat >= 0 ? view.mySeat : 0;
+  const tall = size.h > size.w * 0.95;
+  const seatedCount = view.seats.filter(Boolean).length;
+  const crowded = seatedCount > 6;
+  const layout = crowded ? (tall ? TALL9 : WIDE9) : tall ? TALL : WIDE;
+  const px = (p: { x: number; y: number }) => ({ x: (p.x / 100) * size.w, y: (p.y / 100) * size.h });
+  const occupied = view.seats
+    .map((s, i) => (s ? i : -1))
+    .filter((i) => i >= 0)
+    .sort((a, b) => ((a - mySeat + n) % n) - ((b - mySeat + n) % n));
+  const geom = (seat: number): SlotGeom => {
+    const idx = occupied.indexOf(seat);
+    if (idx < 0) return { seat: CENTER, stack: CENTER, bet: CENTER, dealer: CENTER };
+    return layout[SLOTS[occupied.length][idx]];
+  };
+  const seatPx = (seat: number) => px(geom(seat).seat);
+  const stackPx = (seat: number) => px(geom(seat).stack);
+  const betPx = (seat: number) => px(geom(seat).bet);
+  const dealerPx = (seat: number) => px(geom(seat).dealer);
+  const centerPx = px(CENTER);
+  const potPx = px(tall ? POT : { x: POT.x, y: 67 });
+  const denoms = tableDenoms(view.smallBlind);
+
+  // Detect state changes and launch chip flights + sounds.
+  useEffect(() => {
+    const prev = prevRef.current;
+    prevRef.current = view;
+    if (!prev || !size.w) return;
+    const sameHand = prev.handNumber === view.handNumber;
+    const add: Flight[] = [];
+
+    let soundDelay = 0;
+    view.seats.forEach((s, i) => {
+      if (!s) return;
+      const ps = prev.seats[i];
+      const prevBet = sameHand && ps ? ps.bet : 0;
+      if (s.bet > prevBet) {
+        add.push({ id: ++flightId, from: stackPx(i), to: betPx(i), amount: s.bet - prevBet, delay: 0 });
+        // A player shoving sounds like the whole stack being pushed in.
+        if (sameHand && s.allIn && !ps?.allIn) sound.allIn(soundDelay);
+        else sound.bet(s.bet - prevBet, view.bigBlind, soundDelay);
+        soundDelay += 0.12;
+      }
+      if (sameHand && ps && !ps.folded && s.folded) sound.fold();
+      if (sameHand && ps && s.lastAction === 'Check' && ps.lastAction !== 'Check') sound.check();
+    });
+
+    // Bets swept into the pot at the end of a street.
+    if (sameHand) {
+      prev.seats.forEach((ps, i) => {
+        const s = view.seats[i];
+        if (ps && ps.bet > 0 && (!s || s.bet === 0))
+          add.push({ id: ++flightId, from: betPx(i), to: potPx, amount: ps.bet, delay: 0, collect: true });
+      });
+      if (add.some((f) => f.collect)) sound.collect();
+    }
+
+    // Pot pushed to the winner(s).
+    if (view.phase === 'complete' && prev.phase !== 'complete' && view.result) {
+      view.result.winners.forEach((w) =>
+        add.push({ id: ++flightId, from: potPx, to: stackPx(w.seat), amount: w.amount, delay: 0.7 }),
+      );
+      const total = view.result.winners.reduce((a, w) => a + w.amount, 0);
+      sound.rake(total, view.bigBlind, 0.7);
+    }
+
+    if (!sameHand || prev.board.length !== view.board.length) sound.card();
+    if (view.toAct === view.mySeat && prev.toAct !== view.mySeat && view.legal) sound.turn();
+    if (add.length) setFlights((f) => [...f, ...add]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view]);
+
+  const result = view.phase === 'complete' ? view.result : null;
+  const winners = new Set(result?.winners.map((w) => w.seat) ?? []);
+  const winningCards = result?.showdown ? result.winners.flatMap((w) => w.cards) : [];
+  const handNames = new Map(result?.hands.map((h) => [h.seat, h.handName]) ?? []);
+
+  // Order seats from small blind for staggered dealing.
+  const dealOrder = (seat: number) => ((seat - view.sbSeat + n) % n);
+
+  const me = view.seats[view.mySeat];
+  const withChips = view.seats.filter((s) => s && s.stack > 0);
+  const broke = !!me && me.stack === 0 && (!me.inHand || me.folded || view.phase === 'complete' || view.phase === 'idle');
+  const [buyInDismissed, setBuyInDismissed] = useState(false);
+  const [buyInOpen, setBuyInOpen] = useState(false); // opened from the "Buy chips" button at any time
+  useEffect(() => { if (!broke) setBuyInDismissed(false); }, [broke]);
+  const showBuyIn = (buyInOpen && !!me && !view.ended) || (broke && !buyInDismissed && (view.phase === 'idle' || view.phase === 'complete' || me!.folded || !me!.inHand));
+  const gameOver = view.started && view.phase === 'idle' && withChips.length < 2 && !broke;
+
+  // Ending the game: vs AI it ends at once (after a confirm); with friends everyone must agree.
+  const myId = me?.id ?? '';
+  const iVoted = view.endVotes.includes(myId);
+  const [confirmEnd, setConfirmEnd] = useState(false);
+  const [reviewing, setReviewing] = useState<number | null>(null);
+  const lastReview = view.reviewHands.length ? view.reviewHands[view.reviewHands.length - 1] : null;
+  const voterNames = view.endVotes.map((id) => view.seats.find((s) => s?.id === id)?.name).filter(Boolean);
+  const onEndClick = () => {
+    if (view.mode === 'ai') setConfirmEnd(true);
+    else api.voteEnd(!iVoted);
+  };
+
+  return (
+    <div className="table-screen">
+      <header className="topbar">
+        <button className="btn small ghost" onClick={onLeave}>← Leave</button>
+        <div className="topbar-mid">
+          {view.mode === 'human' && <span className="pill">Room <b>{view.roomCode}</b></span>}
+          <span className="pill">Blinds {view.smallBlind}/{view.bigBlind}</span>
+          {view.handNumber > 0 && <span className="pill hand-pill">Hand #{view.handNumber}</span>}
+        </div>
+        <div className="row gap">
+          {lastReview !== null && (
+            <motion.button
+              key={lastReview}
+              className="btn small ghost review-btn"
+              initial={{ scale: 0.8, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              onClick={() => setReviewing(lastReview)}
+              title={`See what Claude was thinking in hand #${lastReview}`}
+            >
+              🧠 <span className="label">Review #{lastReview}</span>
+            </motion.button>
+          )}
+          {me && view.started && (
+            <button className="btn small ghost buy-btn" onClick={() => setBuyInOpen(true)} title="Buy more chips">+ Chips</button>
+          )}
+          <button className={`btn small ${iVoted ? 'primary' : 'ghost'}`} onClick={onEndClick}>
+            {view.mode === 'human' && iVoted ? `Cancel end (${view.endVotes.length}/${view.endVoters.length})` : 'End game'}
+          </button>
+          <button className="btn small ghost" onClick={() => setMuted(sound.toggle())} title="Sound">{muted ? '🔇' : '🔊'}</button>
+        </div>
+      </header>
+
+      <AnimatePresence>
+        {view.mode === 'human' && view.endVotes.length > 0 && (
+          <motion.div className="vote-banner" initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}>
+            <span>
+              <b>{voterNames.join(', ')}</b> {voterNames.length === 1 ? 'wants' : 'want'} to end the game ·{' '}
+              {view.endVotes.length} of {view.endVoters.length} agreed
+            </span>
+            {!iVoted && <button className="btn small primary" onClick={() => api.voteEnd(true)}>Agree</button>}
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      <div className={`table-area ${crowded ? 'crowded' : ''}`} ref={areaRef}>
+        <div className="felt">
+          <div className="felt-inner" />
+        </div>
+
+        {size.w > 0 && (
+          <>
+            {/* Community cards */}
+            <div className="board" style={{ left: centerPx.x, top: centerPx.y }}>
+              {[0, 1, 2, 3, 4].map((i) => {
+                const c = view.board[i];
+                return (
+                  <div key={i} className="board-slot">
+                    <AnimatePresence>
+                      {c && (
+                        <motion.div
+                          key={`${view.handNumber}-${c}`}
+                          initial={{ rotateY: 90, y: -16, opacity: 0 }}
+                          animate={{ rotateY: 0, y: 0, opacity: 1 }}
+                          exit={{ opacity: 0, scale: 0.8, transition: { duration: 0.3 } }}
+                          transition={{ duration: 0.35, delay: i < 3 ? i * 0.12 : 0 }}
+                        >
+                          <Card
+                            card={c}
+                            highlight={winningCards.includes(c)}
+                            dim={winningCards.length > 0 && !winningCards.includes(c)}
+                          />
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Pot */}
+            <AnimatePresence>
+              {view.totalPot > 0 && view.phase !== 'complete' && (
+                <motion.div
+                  className="pot"
+                  style={{ left: potPx.x, top: potPx.y }}
+                  initial={{ opacity: 0, scale: 0.6 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  exit={{ opacity: 0, scale: 0.6, transition: { delay: 0.6 } }}
+                >
+                  {view.pot > 0 && <ChipPile amount={view.pot} denoms={denoms} perStack={12} maxStacks={7} />}
+                  <motion.span className="amount pot-amount" key={view.totalPot} initial={{ scale: 1.2 }} animate={{ scale: 1 }}>
+                    Pot {formatChips(view.totalPot)}
+                  </motion.span>
+                </motion.div>
+              )}
+            </AnimatePresence>
+
+            {/* Bets in front of players */}
+            {view.seats.map((s, i) => {
+              if (!s || s.bet === 0) return null;
+              const p = betPx(i);
+              return (
+                <motion.div
+                  key={`bet-${i}-${view.handNumber}-${view.phase}`}
+                  className="bet"
+                  style={{ left: p.x, top: p.y }}
+                  initial={{ opacity: 0, scale: 0.5 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  transition={{ delay: 0.35 }}
+                >
+                  <ChipPile amount={s.bet} denoms={denoms} perStack={10} maxStacks={5} />
+                  <motion.span className="amount" key={s.bet} initial={{ y: -4, opacity: 0 }} animate={{ y: 0, opacity: 1 }} transition={{ delay: 0.35 }}>
+                    {formatChips(s.bet)}
+                  </motion.span>
+                </motion.div>
+              );
+            })}
+
+            {/* Each player's own chips, on the rail beside their seat */}
+            {view.seats.map((s, i) => {
+              if (!s || s.stack <= 0) return null;
+              const p = stackPx(i);
+              return (
+                <div key={`stack-${s.id}`} className="player-chips" style={{ left: p.x, top: p.y }} title={`${s.stack.toLocaleString()} chips`}>
+                  <ChipPile stacks={playerStacks(s.stack, denoms, view.startingStack)} amount={s.stack} denoms={denoms} maxStacks={6} />
+                </div>
+              );
+            })}
+
+            {/* Dealer button */}
+            {view.handNumber > 0 && view.seats[view.button] && (
+              <motion.div
+                className="dealer-puck"
+                title="Dealer"
+                initial={false}
+                animate={{ left: dealerPx(view.button).x, top: dealerPx(view.button).y }}
+                transition={{ type: 'spring', stiffness: 120, damping: 18 }}
+              >
+                <span>D</span>
+                <small>DEALER</small>
+              </motion.div>
+            )}
+
+            {/* Seats */}
+            {view.seats.map((s, i) => {
+              if (!s) return null;
+              const p = seatPx(i);
+              return (
+                <Seat
+                  key={s.id}
+                  seat={s}
+                  me={i === view.mySeat}
+                  x={p.x}
+                  y={p.y}
+                  toCenter={{ x: centerPx.x - p.x, y: centerPx.y - p.y }}
+                  handNumber={view.handNumber}
+                  dealIndex={dealOrder(i)}
+                  isTurn={view.toAct === i}
+                  deadline={view.toAct === i ? view.turnDeadline : null}
+                  turnSeconds={view.turnSeconds}
+                  blind={view.phase === 'preflop' ? (i === view.sbSeat ? 'SB' : i === view.bbSeat ? 'BB' : null) : null}
+                  winner={winners.has(i)}
+                  handName={result?.showdown ? handNames.get(i) ?? null : null}
+                  winningCards={winningCards}
+                  showdown={!!result?.showdown}
+                  net={s.stack + s.committed + (view.pendingBuyIns[s.id] ?? 0) - (view.buyIns[s.id] ?? view.startingStack)}
+                  pending={view.pendingBuyIns[s.id] ?? 0}
+                  bubbleAlign={geom(i).seat.x > 70 ? 'right' : geom(i).seat.x < 30 ? 'left' : 'center'}
+                />
+              );
+            })}
+
+            {/* Flying chips */}
+            {flights.map((f) => (
+              <motion.div
+                key={f.id}
+                className="flight"
+                initial={{ left: f.from.x, top: f.from.y, opacity: 0, scale: 0.7 }}
+                animate={{ left: f.to.x, top: f.to.y, opacity: [0, 1, 1, 0.9], scale: 1 }}
+                transition={{ duration: 0.5, delay: f.delay, ease: [0.3, 0.7, 0.4, 1] }}
+                onAnimationComplete={() => setFlights((all) => all.filter((x) => x.id !== f.id))}
+              >
+                <ChipPile amount={f.amount} denoms={denoms} perStack={8} maxStacks={3} />
+              </motion.div>
+            ))}
+
+            {/* Result banner */}
+            <AnimatePresence>
+              {result && (
+                <motion.div
+                  className="result-banner"
+                  style={{ left: centerPx.x, top: centerPx.y - size.h * 0.16 }}
+                  initial={{ opacity: 0, y: 10, scale: 0.9 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0 }}
+                  transition={{ delay: 0.5 }}
+                >
+                  {result.winners.map((w) => {
+                    const name = w.seat === view.mySeat ? 'You' : view.seats[w.seat]?.name ?? 'Player';
+                    return (
+                      <div key={w.seat}>
+                        <b>{name}</b> {w.seat === view.mySeat ? 'win' : 'wins'} {formatChips(w.amount)}
+                        {w.handName && <span className="muted"> · {w.handName}</span>}
+                      </div>
+                    );
+                  })}
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </>
+        )}
+
+        {/* Game over */}
+        <AnimatePresence>
+          {gameOver && (
+            <motion.div className="overlay" initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
+              <motion.div className="panel" initial={{ scale: 0.9 }} animate={{ scale: 1 }}>
+                {withChips.length === 1 && withChips[0]!.seat === view.mySeat ? (
+                  <>
+                    <h2>🏆 You won the table!</h2>
+                    <p className="muted">All {formatChips(withChips[0]!.stack)} chips are yours.</p>
+                  </>
+) : (
+                  <>
+                    <h2>Waiting for players</h2>
+                    <p className="muted">At least two players with chips are needed.</p>
+                  </>
+                )}
+                <div className="stack">
+                  <button className="btn primary" onClick={() => api.voteEnd(true)}>
+                    {view.mode === 'ai' ? 'End game & see results' : iVoted ? 'Waiting for others…' : 'Vote to end & see results'}
+                  </button>
+                  <button className="btn" onClick={onLeave}>Leave table</button>
+                </div>
+              </motion.div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
+
+      <ActionBar view={view} onBuyIn={() => setBuyInDismissed(false)} />
+
+      <AnimatePresence>
+        {reviewing !== null && <HandReview key="review" hands={view.reviewHands} start={reviewing} onClose={() => setReviewing(null)} />}
+        {showBuyIn && <BuyInModal key="buyin" view={view} broke={broke} onClose={() => { setBuyInOpen(false); if (broke) setBuyInDismissed(true); }} />}
+        {confirmEnd && (
+          <motion.div className="overlay" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+            <motion.div className="panel" initial={{ scale: 0.92 }} animate={{ scale: 1 }}>
+              <h2>End the game?</h2>
+              <p className="muted small">Any hand in progress is called off and bets go back to their owners. You'll see everyone's results.</p>
+              <div className="stack">
+                <button className="btn primary" onClick={() => { setConfirmEnd(false); api.voteEnd(true); }}>End game & see results</button>
+                <button className="btn" onClick={() => setConfirmEnd(false)}>Keep playing</button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}

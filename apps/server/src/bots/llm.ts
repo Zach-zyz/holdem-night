@@ -1,0 +1,95 @@
+import type { Bot, BotContext, BotDecision } from './types';
+import { info, passive, raiseTo } from './util';
+import { mediumBot } from './medium';
+import { SYSTEM, DECISION_SCHEMA, describe, isRawDecision } from './prompt';
+import { apiModel, apiKeyConfigured, askApi } from './providers/api';
+import { subscriptionModel, askSubscription, checkSubscription, subscriptionStatus } from './providers/subscription';
+
+const timeoutMs = () => Number(process.env.LLM_TIMEOUT_MS || 45000);
+
+export type LlmStatus =
+  | { available: true; provider: 'api-key' | 'subscription' | 'mock'; model: string; state: 'ready'; message?: string }
+  | { available: false; provider: 'subscription'; model: string; state: 'checking' | 'needs-login' | 'error' | 'public'; message?: string };
+
+/** PUBLIC_MODE=1: the server is reachable by others, so the personal Claude subscription must not be used. */
+const publicMode = () => process.env.PUBLIC_MODE === '1';
+
+/** Which way Claude is reached: an API key if one is set, otherwise this computer's Claude login. */
+export function llmStatus(): LlmStatus {
+  // LLM_PROVIDER=mock: canned reasoning, no Claude calls (for trying the UI without using any quota).
+  if (process.env.LLM_PROVIDER === 'mock') return { available: true, provider: 'mock', model: 'mock', state: 'ready' };
+  if (apiKeyConfigured()) return { available: true, provider: 'api-key', model: apiModel(), state: 'ready' };
+  if (publicMode()) return { available: false, provider: 'subscription', model: subscriptionModel(), state: 'public', message: 'Claude bots are off on the public site.' };
+  const s = subscriptionStatus();
+  if (s.state === 'ready') return { available: true, provider: 'subscription', model: subscriptionModel(), state: 'ready' };
+  return {
+    available: false,
+    provider: 'subscription',
+    model: subscriptionModel(),
+    state: s.state === 'unknown' ? 'checking' : s.state,
+    message: s.message || undefined,
+  };
+}
+
+export function llmAvailable() {
+  return llmStatus().available;
+}
+
+/** Refresh the subscription login check if it's stale (no-op with an API key). */
+export function refreshLlmStatus(force = false) {
+  if (apiKeyConfigured() || process.env.LLM_PROVIDER === 'mock' || publicMode()) return Promise.resolve();
+  return checkSubscription(force);
+}
+
+function label(ctx: BotContext, d: BotDecision) {
+  const a = d.action;
+  const { legal } = info(ctx);
+  if (a.type === 'raise') return `${ctx.game.currentBet > 0 ? 'Raise' : 'Bet'} to ${a.amount}`;
+  if (a.type === 'call') return `Call ${legal.callAmount}`;
+  return a.type[0].toUpperCase() + a.type.slice(1);
+}
+
+/** Claude-powered bot with private reasoning. Falls back to the medium bot on any problem. */
+export const llmBot: Bot = {
+  async decide(ctx: BotContext): Promise<BotDecision> {
+    const fallback = (why: string): BotDecision => {
+      const d = mediumBot.decide(ctx) as BotDecision;
+      return { ...d, fallback: true, thoughts: `(${why} — played by instinct: ${label(ctx, d).toLowerCase()}.)` };
+    };
+    const status = llmStatus();
+    if (!status.available) return fallback(status.state === 'needs-login' ? 'Claude is not logged in on the server' : "Claude isn't available");
+    if (status.provider === 'mock') {
+      const d = mediumBot.decide(ctx) as BotDecision;
+      const { legal, pot } = info(ctx);
+      return {
+        ...d,
+        thoughts: `[mock] Pot is ${pot}, ${legal.callAmount ? `${legal.callAmount} to call` : 'checked to me'}. My read: nobody has shown real strength yet, so I'll ${label(ctx, d).toLowerCase()}.`,
+      };
+    }
+    try {
+      const prompt = describe(ctx);
+      const raw =
+        status.provider === 'api-key'
+          ? await askApi({ system: SYSTEM, prompt, timeoutMs: timeoutMs() })
+          : await askSubscription({ system: SYSTEM, prompt, schema: DECISION_SCHEMA, timeoutMs: timeoutMs() });
+      if (!isRawDecision(raw)) return fallback('Claude gave an unreadable answer');
+      const { legal, bb } = info(ctx);
+      const chat = raw.tableTalk?.trim().slice(0, 80) || undefined;
+      const thoughts = raw.handNotes.trim().slice(0, 1500);
+      switch (raw.action) {
+        case 'fold':
+          return { action: legal.canCheck ? { type: 'check' } : { type: 'fold' }, chat, thoughts };
+        case 'check':
+        case 'call':
+          return { action: passive(legal), chat, thoughts };
+        case 'raise':
+          return { action: raiseTo(legal, raw.raiseTo, bb), chat, thoughts };
+      }
+    } catch (err) {
+      const msg = (err as Error).message;
+      console.warn('[llm bot]', msg);
+      return fallback(/timed out/i.test(msg) ? "Claude didn't answer in time" : /safeguard|usage policy|aup/i.test(msg) ? 'Claude declined this one' : 'Claude ran into an error');
+    }
+    return fallback('Claude ran into an error');
+  },
+};

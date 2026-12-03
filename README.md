@@ -1,0 +1,62 @@
+# Hold'em Night ♠
+
+A No-Limit Texas Hold'em web app. Play against AI bots, or host a room and share a 5-letter code so friends can join over the internet.
+
+## Features
+- **Play vs AI** with 1–5 opponents at four levels:
+  - **Easy** – loose and passive, calls too much.
+  - **Medium** – hand charts preflop, pot odds postflop.
+  - **Hard** – Monte Carlo win odds, position, opponent modeling, balanced bluffs.
+  - **Claude** – each decision is made by Claude, which reads the table (position, the hand's action, each opponent's tendencies and past showdowns) and writes down its reasoning. The reasoning stays hidden during the hand; after the hand, press **🧠 Review** to see it street by street. Runs on your Claude subscription or an API key.
+- **Multiplayer rooms** for 2–9 players. The host gets a room code and invite link, can fill empty seats with bots, and starts the game.
+- Full rules: blinds, min-raise, all-ins, side pots, split pots, and heads-up blind order.
+- Animations: chips fly to the bet line, into the pot, and to the winner; folded cards spin into the muck; cards are dealt and flip over.
+- A 30-second turn timer, reconnect after refresh or network drop, rebuys, sound effects with mute, and keyboard shortcuts (F fold, C check/call, R raise).
+- Works on phones and desktops.
+
+## Run locally
+```bash
+npm install
+npm run dev        # web on http://localhost:5173, game server on :3001
+```
+Friends on the same Wi‑Fi can join at `http://<your-ip>:5173`.
+
+### Claude opponent
+
+**With your Claude subscription (Pro/Max, no API key)** — log in once on the computer that runs the server:
+```bash
+npm run claude:login     # opens the browser to sign in to claude.ai
+npm run claude:status    # check who is logged in
+```
+The server reaches Claude through the Claude Agent SDK (which runs Claude Code with your login). Each bot decision uses your plan's usage limits. This is for personal use on your own computer: it does not work on a hosted deploy (Render/Docker), and the subscription must not be used to serve other people.
+
+**With an API key** — set `ANTHROPIC_API_KEY`. If it is set, it is used instead of the subscription (works on hosted deploys too).
+
+`LLM_MODEL` picks the model: `sonnet` by default on the subscription, `claude-sonnet-5-5` with an API key. `LLM_TIMEOUT_MS` (default 45000) is how long a decision may take; after that, or on any error, that decision is made by the Medium bot and the review says so.
+
+## Tests
+```bash
+npm test           # hand evaluator, betting rules, side pots, chip conservation, bot-vs-bot matches
+npm run typecheck
+```
+
+## Deploy (to play with friends anywhere)
+It runs as a single Node service that serves both the web app and the websocket server.
+
+**Render (free tier):** push this repo to GitHub, then in Render choose *New → Blueprint* and pick the repo (it uses `render.yaml`). You can add `ANTHROPIC_API_KEY` in the dashboard.
+
+**Any Docker host (Fly.io, Railway, a VPS):**
+```bash
+docker build -t holdem .
+docker run -p 3001:3001 -e ANTHROPIC_API_KEY=... holdem
+```
+The server listens on `$PORT` (default 3001).
+
+Rooms are kept in memory, so restarting the server ends the games in progress.
+
+## Layout
+```
+packages/engine   game rules: cards, hand evaluator, betting/side pots, equity (shared)
+apps/server       Express + Socket.IO, rooms and room codes, turn timer, bots
+apps/web          React + Framer Motion client
+```

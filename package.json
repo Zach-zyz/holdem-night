@@ -1,0 +1,25 @@
+{
+  "name": "texas-poker",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev": "concurrently -n server,web -c blue,green \"npm run dev -w apps/server\" \"npm run dev -w apps/web\"",
+    "build": "npm run build -w apps/web",
+    "start": "npm run start -w apps/server",
+    "test": "vitest run",
+    "typecheck": "tsc -p packages/engine && tsc -p apps/server && tsc -p apps/web",
+    "claude:login": "node scripts/claude-login.mjs login",
+    "claude:status": "node scripts/claude-login.mjs status",
+    "public": "npm run build && cd apps/server && PUBLIC_MODE=1 NODE_ENV=production PORT=8080 tsx src/index.ts",
+    "tunnel": "cloudflared tunnel --no-autoupdate --url http://localhost:8080"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.0",
+    "typescript": "^5.7.0",
+    "vitest": "^3.0.0"
+  }
+}

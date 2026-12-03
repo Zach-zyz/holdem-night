@@ -1,0 +1,176 @@
+import { Card } from './cards';
+import { HoldemGame, HandResult, LegalActions, Phase } from './game';
+
+export type Difficulty = 'easy' | 'medium' | 'hard' | 'llm';
+
+export interface PublicSeat {
+  seat: number;
+  id: string;
+  name: string;
+  stack: number;
+  bet: number;
+  /** Chips this player has put in the pot during the current hand (bets included). */
+  committed: number;
+  inHand: boolean;
+  folded: boolean;
+  allIn: boolean;
+  lastAction: string | null;
+  /** Hole cards if visible to the viewer, otherwise null entries for each hidden card. */
+  cards: (Card | null)[];
+  isBot: boolean;
+  difficulty?: Difficulty;
+  connected: boolean;
+  isHost: boolean;
+  chat?: string | null;
+}
+
+/** One action in a hand's log. `amount` is the player's total bet on that street afterwards. */
+export interface HandLogAction {
+  street: Phase;
+  seat: number;
+  name: string;
+  /** Human-readable, e.g. "Raise to 40", "Call 20", "Check", "Posts BB 10". */
+  label: string;
+  amount: number;
+}
+
+/** A Claude bot's private reasoning for one decision. Only ever sent after the hand is over. */
+export interface HandThought {
+  street: Phase;
+  seat: number;
+  name: string;
+  hole: Card[];
+  board: Card[];
+  label: string;
+  text: string;
+  /** True when Claude didn't answer and a simpler bot made the decision. */
+  fallback?: boolean;
+}
+
+/** Everything that happened in a finished hand, including Claude's reasoning. */
+export interface HandReview {
+  handNumber: number;
+  smallBlind: number;
+  bigBlind: number;
+  players: { seat: number; id: string; name: string; isBot: boolean; difficulty?: Difficulty; position: string; startStack: number }[];
+  actions: HandLogAction[];
+  thoughts: HandThought[];
+  board: Card[];
+  winners: { seat: number; name: string; amount: number; handName: string | null }[];
+  shown: { seat: number; name: string; hole: Card[]; handName: string }[];
+}
+
+export interface SummaryRow {
+  id: string;
+  name: string;
+  isBot: boolean;
+  buyIn: number;
+  final: number;
+  net: number;
+  handsWon: number;
+  biggestPot: number;
+  left: boolean;
+}
+
+/** Room-level fields the server adds on top of the game state. */
+export interface RoomExtra {
+  roomCode: string;
+  mode: 'ai' | 'human';
+  started: boolean;
+  ended: boolean;
+  summary: SummaryRow[] | null;
+  startingStack: number;
+  /** Player ids who asked to end the game. */
+  endVotes: string[];
+  /** Player ids whose vote is needed to end the game. */
+  endVoters: string[];
+  /** Finished hands that have Claude reasoning to review (fetch them with `handReview`). */
+  reviewHands: number[];
+  /** Chips bought during a hand, added to the stack when the next hand starts, by id. */
+  pendingBuyIns: Record<string, number>;
+  /** Total chips each player has bought (starting stack + rebuys), by id. */
+  buyIns: Record<string, number>;
+  turnDeadline: number | null;
+  turnSeconds: number;
+  hostId: string;
+  llmAvailable: boolean;
+}
+
+export interface TableView extends RoomExtra {
+  phase: Phase;
+  handNumber: number;
+  board: Card[];
+  pot: number;
+  /** Pot + all bets currently on the table. */
+  totalPot: number;
+  button: number;
+  sbSeat: number;
+  bbSeat: number;
+  toAct: number;
+  currentBet: number;
+  bigBlind: number;
+  smallBlind: number;
+  seats: (PublicSeat | null)[];
+  mySeat: number;
+  legal: LegalActions | null;
+  result: HandResult | null;
+}
+
+export interface SeatMeta {
+  isBot: boolean;
+  difficulty?: Difficulty;
+  connected: boolean;
+  chat?: string | null;
+}
+
+export function buildView(
+  game: HoldemGame,
+  viewerId: string | null,
+  meta: (id: string) => SeatMeta,
+  extra: RoomExtra,
+): TableView {
+  const mySeat = viewerId ? game.seatOf(viewerId) : -1;
+  const seats = game.seats.map((s, i): PublicSeat | null => {
+    if (!s) return null;
+    const visible = s.id === viewerId || s.showCards;
+    const m = meta(s.id);
+    return {
+      seat: i,
+      id: s.id,
+      name: s.name,
+      stack: s.stack,
+      bet: s.bet,
+      committed: s.inHand ? s.totalBet : 0,
+      inHand: s.inHand,
+      folded: s.folded,
+      allIn: s.allIn,
+      lastAction: s.lastAction,
+      cards: s.hole.map((c) => (visible ? c : null)),
+      isBot: m.isBot,
+      difficulty: m.difficulty,
+      connected: m.connected,
+      isHost: s.id === extra.hostId,
+      chat: m.chat ?? null,
+    };
+  });
+  const bets = game.seats.reduce((a, s) => a + (s?.bet ?? 0), 0);
+  return {
+    ...extra,
+    phase: game.phase,
+    handNumber: game.handNumber,
+    board: game.board,
+    pot: game.pot,
+    totalPot: game.pot + bets,
+    button: game.button,
+    sbSeat: game.sbSeat,
+    bbSeat: game.bbSeat,
+    toAct: game.roundOver ? -1 : game.toAct,
+    currentBet: game.currentBet,
+    bigBlind: game.config.bigBlind,
+    smallBlind: game.config.smallBlind,
+    seats,
+    mySeat,
+    legal: mySeat >= 0 ? game.legalActions(mySeat) : null,
+    result: game.result,
+  };
+}
