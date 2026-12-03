@@ -30,12 +30,12 @@ const WIDE: SlotGeom[] = [
   g([91, 64], [76, 71], [69, 59]),
 ];
 const TALL: SlotGeom[] = [
-  g([50, 87], [78, 96], [33, 76]),
-  g([14, 66], [17, 84], [32, 57]),
-  g([14, 30], [36, 33], [33, 40]),
+  g([50, 87], [78, 96], [22, 80]),
+  g([14, 66], [17, 84], [37, 68]),
+  g([14, 30], [36, 33], [35, 38]),
   g([50, 11], [79, 15], [50, 29]),
-  g([86, 30], [64, 33], [67, 40]),
-  g([86, 66], [83, 84], [68, 57]),
+  g([86, 30], [64, 33], [65, 38]),
+  g([86, 66], [83, 84], [63, 68]),
 ];
 // A full ring (7–9 players): two bottom corners, two seats on each side, two at the top.
 const WIDE9: SlotGeom[] = [
@@ -52,12 +52,12 @@ const WIDE9: SlotGeom[] = [
 const TALL9: SlotGeom[] = [
   g([50, 88], [78, 96], [35, 77]),
   g([12, 72], [12, 87], [30, 71]),
-  g([12, 50], [12, 65], [28, 58]),
+  g([12, 50], [12, 65], [26, 62]),
   g([12, 27], [12, 42], [30, 34]),
   g([33, 10], [33, 26], [42, 34]),
   g([67, 10], [67, 26], [58, 34]),
   g([88, 27], [88, 42], [70, 34]),
-  g([88, 50], [88, 65], [72, 58]),
+  g([88, 50], [88, 65], [74, 62]),
   g([88, 72], [88, 87], [70, 71]),
 ];
 // Which layout slots to use for N players, so the table looks balanced.
@@ -67,6 +67,9 @@ const SLOTS: Record<number, number[]> = {
 };
 const CENTER = { x: 50, y: 46 };
 const POT = { x: 50, y: 63 };
+// Portrait: board and pot sit a little higher, so the side players' bets fit between the board and their seats.
+const CENTER_TALL = { x: 50, y: 44 };
+const POT_TALL = { x: 50, y: 60 };
 
 interface Flight {
   id: number;
@@ -121,8 +124,8 @@ export function Table({ view, onLeave }: { view: TableView; onLeave: () => void 
     if (Math.abs(dx) > Math.abs(dy) * 0.8) return dx > 0 ? 'right' : 'left';
     return dy > 0 ? 'bottom' : 'top';
   };
-  const centerPx = px(CENTER);
-  const potPx = px(tall ? POT : { x: POT.x, y: 67 });
+  const centerPx = px(tall ? CENTER_TALL : CENTER);
+  const potPx = px(tall ? POT_TALL : { x: POT.x, y: 67 });
   const denoms = tableDenoms(view.smallBlind);
 
   // Load each player's voice clips once they sit down.
