@@ -1,11 +1,15 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
 import { api, reasoningLangPref } from '../net/socket';
 import { useName } from '../useName';
 import { Card } from '../components/Card';
+import { useAccount } from '../net/account';
 
-export function Home({ onPlayAi, onEntered }: { onPlayAi: () => void; onEntered: (code: string, id: string) => void }) {
+export function Home({ onPlayAi, onEntered, onProfile }: { onPlayAi: () => void; onEntered: (code: string, id: string) => void; onProfile: () => void }) {
   const [name, setName] = useName();
+  const { user } = useAccount();
+  // Logged in with no table name yet: use the username.
+  useEffect(() => { if (user && !name.trim()) setName(user.username.slice(0, 16)); }, [user]); // eslint-disable-line react-hooks/exhaustive-deps
   const [code, setCode] = useState(() => new URLSearchParams(location.search).get('join')?.toUpperCase() ?? '');
   const [joining, setJoining] = useState(() => !!new URLSearchParams(location.search).get('join'));
   const [error, setError] = useState('');
@@ -39,6 +43,9 @@ export function Home({ onPlayAi, onEntered }: { onPlayAi: () => void; onEntered:
 
   return (
     <div className="center-screen">
+      <button className="account-chip" onClick={onProfile}>
+        {user ? <><span className="avatar sm">{user.username[0]?.toUpperCase()}</span>{user.username}</> : 'Log in / Sign up'}
+      </button>
       <motion.div className="panel home" initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }}>
         <div className="logo-cards">
           <motion.div initial={{ rotate: 0 }} animate={{ rotate: -10 }} transition={{ delay: 0.2 }}><Card card="As" /></motion.div>

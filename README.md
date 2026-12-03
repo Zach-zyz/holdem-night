@@ -60,3 +60,23 @@ packages/engine   game rules: cards, hand evaluator, betting/side pots, equity (
 apps/server       Express + Socket.IO, rooms and room codes, turn timer, bots
 apps/web          React + Framer Motion client
 ```
+
+## Voices
+
+Players call their actions out loud ("Check", "Raise", "Three-bet"…), each seat in its own voice.
+The clips in `apps/web/public/voices` were made with [Piper](https://github.com/OHF-Voice/piper1-gpl)
+using the LibriTTS-R voice model, which is based on the
+[LibriTTS-R corpus](https://www.openslr.org/141/) (CC BY 4.0). To remake them, see
+`scripts/make-voices.py`. Players can turn voices off in the table's ⚙ menu.
+
+## Accounts
+
+Players can sign up (username + password) to keep their game history and record their own calls
+(Check, Call, Bet, Raise, 3-Bet, 4-Bet, All-in, Fold), which the other players hear at the table.
+Playing without an account still works.
+
+Data lives in Postgres:
+- **On your computer** nothing to set up: an embedded Postgres keeps it in `apps/server/data`.
+- **On Render** the disk is wiped on every deploy, so set `DATABASE_URL` to a hosted Postgres.
+  A free [Neon](https://neon.tech) database works: create a project, copy its connection string,
+  and add it as `DATABASE_URL` in the Render service's Environment settings.

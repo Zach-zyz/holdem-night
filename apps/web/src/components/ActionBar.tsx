@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import type { Action, TableView } from '@poker/engine';
+import { raiseName, type Action, type TableView } from '@poker/engine';
 import { api } from '../net/socket';
 import { formatChips } from './Chips';
 import { ChipPile, ChipTop, breakdown, tableDenoms } from './Chip';
@@ -43,10 +43,10 @@ export function ActionBar({ view, onBuyIn }: { view: TableView; onBuyIn: () => v
     if (!legal.canRaise) return { action: null, label: 'Raise not allowed', hint: `You can only call ${formatChips(toCall)}` };
     const to = myBet + amount;
     if (to < legal.minRaiseTo) {
-      return { action: null, label: `${view.currentBet === 0 ? 'Bet' : 'Raise to'} ${formatChips(to)}`, hint: `Minimum is ${formatChips(legal.minRaiseTo - myBet)} in chips` };
+      return { action: null, label: `${view.currentBet === 0 ? 'Bet' : `${raiseName(view.betLevel + 1)} to`} ${formatChips(to)}`, hint: `Minimum is ${formatChips(legal.minRaiseTo - myBet)} in chips` };
     }
-    return { action: { type: 'raise', amount: to }, label: view.currentBet === 0 ? `Bet ${formatChips(amount)}` : `Raise to ${formatChips(to)}` };
-  }, [legal, amount, stack, toCall, myBet, view.currentBet]);
+    return { action: { type: 'raise', amount: to }, label: view.currentBet === 0 ? `Bet ${formatChips(amount)}` : `${raiseName(view.betLevel + 1)} to ${formatChips(to)}` };
+  }, [legal, amount, stack, toCall, myBet, view.currentBet, view.betLevel]);
 
   const presets = useMemo(() => {
     if (!legal || !legal.canRaise) return [];

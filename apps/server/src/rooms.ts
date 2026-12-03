@@ -4,6 +4,7 @@ import { HoldemGame, buildView, type Action, type Difficulty, type HandReview, t
 import { bots, llmAvailable } from './bots';
 import { positionNames } from './bots/prompt';
 import type { OpponentProfile, ReasoningLang } from './bots/types';
+import type { GameRecord, VoiceSet } from './accounts';
 
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no I, O, 0, 1
 const BOT_NAMES = ['Ava', 'Leo', 'Maya', 'Kai', 'Zoe', 'Finn', 'Ivy', 'Max', 'Nora', 'Theo', 'Luna', 'Jack'];
@@ -29,6 +30,14 @@ interface Member {
   chat: string | null;
   stats: { hands: number; decisions: number; voluntary: number; aggressive: number };
   disconnectTimer?: NodeJS.Timeout;
+  /** Set when the player is logged in to an account. */
+  account?: MemberAccount;
+}
+
+export interface MemberAccount {
+  userId: string;
+  /** The calls they recorded themselves. */
+  voice: VoiceSet;
 }
 
 /** Per-player money record for the end-of-game summary (kept after a player leaves). */
@@ -40,6 +49,10 @@ interface Ledger {
   finalStack: number | null; // set when the player leaves
   handsWon: number;
   biggestPot: number;
+  handsPlayed: number;
+  userId?: string;
+  /** Saved to the player's history already. */
+  recorded?: boolean;
 }
 
 export interface Settings {
@@ -137,13 +150,16 @@ export class Room {
     if (seat === -1) throw new Error('Table is full');
     this.members.set(m.id, m);
     this.game.sit(seat, m.id, m.name, this.settings.startingStack);
-    this.ledger.set(m.id, { id: m.id, name: m.name, isBot: m.isBot, buyIn: this.settings.startingStack, finalStack: null, handsWon: 0, biggestPot: 0 });
+    this.ledger.set(m.id, {
+      id: m.id, name: m.name, isBot: m.isBot, buyIn: this.settings.startingStack, finalStack: null, handsWon: 0, biggestPot: 0,
+      handsPlayed: 0, userId: m.account?.userId,
+    });
   }
 
-  addHuman(name: string, socketId: string, id: string = randomUUID()): Member {
+  addHuman(name: string, socketId: string, id: string = randomUUID(), account?: MemberAccount): Member {
     if (this.ended) throw new Error('This game has ended');
     if (this.started && this.mode === 'ai') throw new Error('Game already started');
-    const m: Member = { id, name: cleanName(name), socketId, isBot: false, connected: true, chat: null, stats: newStats() };
+    const m: Member = { id, name: cleanName(name), socketId, isBot: false, connected: true, chat: null, stats: newStats(), account };
     this.seatMember(m);
     return m;
   }
@@ -182,6 +198,37 @@ export class Room {
     this.broadcast();
   }
 
+  /** A player logged in (or out, or changed their recorded voice) while at the table. */
+  setAccount(id: string, account: MemberAccount | undefined) {
+    const m = this.members.get(id);
+    const l = this.ledger.get(id);
+    if (!m || m.isBot) return;
+    // A seat's history belongs to whoever held it first; logging in later doesn't move it.
+    if (l && l.userId && account && l.userId !== account.userId) return;
+    m.account = account;
+    if (l && !l.recorded && account) l.userId = account.userId;
+    this.broadcast();
+  }
+
+  /** Called with each finished game of a logged-in player, to save it to their history. */
+  onRecord?: (userId: string, record: GameRecord) => void;
+  startedAt = new Date();
+
+  private record(l: Ledger, final: number) {
+    if (!l.userId || l.recorded || !this.started || l.handsPlayed === 0) return;
+    l.recorded = true;
+    const players = [...this.ledger.values()].map((o) => {
+      const seat = this.game.seatOf(o.id);
+      const f = o.id === l.id ? final : seat >= 0 ? this.game.seats[seat]!.stack + (this.pending.get(o.id) ?? 0) : o.finalStack ?? 0;
+      return { name: o.name, isBot: o.isBot, net: f - o.buyIn, me: o.id === l.id };
+    });
+    this.onRecord?.(l.userId, {
+      roomCode: this.code, mode: this.mode, startedAt: this.startedAt,
+      smallBlind: this.settings.smallBlind, bigBlind: this.settings.bigBlind,
+      buyIn: l.buyIn, finalStack: final, handsPlayed: l.handsPlayed, handsWon: l.handsWon, biggestPot: l.biggestPot, players,
+    });
+  }
+
   reconnect(id: string, socketId: string): Member | null {
     const m = this.members.get(id);
     if (!m || m.isBot) return null;
@@ -214,7 +261,10 @@ export class Room {
     const seat = this.game.seatOf(id);
     const l = this.ledger.get(id);
     if (seat >= 0) {
-      if (l && !this.ended) l.finalStack = this.game.seats[seat]!.stack + (this.pending.get(id) ?? 0);
+      if (l && !this.ended) {
+        l.finalStack = this.game.seats[seat]!.stack + (this.pending.get(id) ?? 0);
+        this.record(l, l.finalStack);
+      }
       this.pending.delete(id);
       if (!this.ended) this.game.stand(seat);
     }
@@ -241,6 +291,7 @@ export class Room {
     if (this.started) return;
     if (!this.game.canStartHand()) throw new Error('Need at least 2 players');
     this.started = true;
+    this.startedAt = new Date();
     if (this.game.startHand(rng)) this.beginHand();
     this.schedule();
   }
@@ -348,6 +399,10 @@ export class Room {
     });
     rows.sort((a, b) => b.net - a.net);
     this.summary = rows;
+    for (const r of rows) {
+      const l = this.ledger.get(r.id);
+      if (l) this.record(l, r.final);
+    }
     this.broadcast();
   }
 
@@ -394,6 +449,8 @@ export class Room {
         const p = g.seats[i]!;
         const m = this.members.get(p.id);
         if (m) m.stats.hands++;
+        const lg = this.ledger.get(p.id);
+        if (lg) lg.handsPlayed++;
         return { seat: i, id: p.id, name: p.name, isBot: !!m?.isBot, difficulty: m?.difficulty, position: pos[i], startStack: p.stack + p.bet };
       }),
       actions: [],
@@ -414,7 +471,7 @@ export class Room {
     if (!log || !p) return;
     const a = p.lastAction ?? 'Check';
     const label =
-      a === 'Call' ? `Call ${p.bet - prevBet}` : a === 'Bet' || a === 'Raise' ? `${a} to ${p.bet}` : a === 'All-in' ? `All-in (${p.bet})` : a;
+      a === 'Call' ? `Call ${p.bet - prevBet}` : /^(Bet|Raise|\d+-Bet)$/.test(a) ? `${a} to ${p.bet}` : a === 'All-in' ? `All-in (${p.bet})` : a;
     log.actions.push({ street, seat, name: p.name, label, amount: p.bet });
     if (thought?.text) {
       const board = [...this.game.board];
@@ -615,7 +672,10 @@ export class Room {
       id,
       (mid) => {
         const m = this.members.get(mid);
-        return { isBot: m?.isBot ?? false, difficulty: m?.difficulty, connected: m?.connected ?? false, chat: m?.chat ?? null };
+        return {
+          isBot: m?.isBot ?? false, difficulty: m?.difficulty, connected: m?.connected ?? false, chat: m?.chat ?? null,
+          voice: m?.account && Object.keys(m.account.voice).length ? { userId: m.account.userId, keys: m.account.voice } : undefined,
+        };
       },
       {
         roomCode: this.code,
@@ -679,11 +739,15 @@ export class RoomManager {
     }
   }
 
-  create(opts: CreateOptions, socketId: string) {
+  /** Saves a finished game to a logged-in player's history. */
+  onRecord?: (userId: string, record: GameRecord) => void;
+
+  create(opts: CreateOptions, socketId: string, account?: MemberAccount) {
     const code = this.newCode();
     const hostId = randomUUID();
     const room = new Room(this.io, code, opts, hostId);
-    const host = room.addHuman(opts.name, socketId, hostId);
+    room.onRecord = (u, r) => this.onRecord?.(u, r);
+    const host = room.addHuman(opts.name, socketId, hostId, account);
     this.rooms.set(code, room);
     if (opts.mode === 'ai') {
       const n = Math.max(1, Math.min(MAX_SEATS - 1, opts.bots ?? 3));
@@ -697,6 +761,15 @@ export class RoomManager {
 
   get(code: string) {
     return this.rooms.get(code.toUpperCase().trim());
+  }
+
+  /** A player re-recorded their calls: tables they sit at use the new ones right away. */
+  updateVoice(userId: string, voice: VoiceSet) {
+    for (const room of this.rooms.values()) {
+      for (const m of room.members.values()) {
+        if (m.account?.userId === userId) room.setAccount(m.id, { userId, voice });
+      }
+    }
   }
 
   delete(code: string) {

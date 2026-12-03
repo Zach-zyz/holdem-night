@@ -74,6 +74,8 @@ export class HoldemGame {
   currentBet = 0;
   minRaise = 0;
   fullRaiseCount = 0;
+  /** Bets made on this street: preflop the big blind is the first, so an open is the 2nd and a re-raise a 3-bet. */
+  betLevel = 0;
   pot = 0; // collected from previous streets
   /** True when the current betting round is finished and advance() should be called. */
   roundOver = false;
@@ -187,6 +189,7 @@ export class HoldemGame {
     this.currentBet = this.config.bigBlind;
     this.minRaise = this.config.bigBlind;
     this.fullRaiseCount = 0;
+    this.betLevel = 1;
     this.toAct = this.findNextToAct(this.bbSeat);
     if (this.toAct === -1) this.roundOver = true;
     return true;
@@ -276,14 +279,14 @@ export class HoldemGame {
         to = Math.min(to, legal.maxRaiseTo);
         if (to < legal.minRaiseTo) throw new Error(`Raise must be at least ${legal.minRaiseTo}`);
         const increment = to - this.currentBet;
-        const wasBet = this.currentBet === 0;
         this.putChips(p, to - p.bet);
         if (increment >= this.minRaise) {
           this.minRaise = increment;
           this.fullRaiseCount++;
         }
+        if (to > this.currentBet) this.betLevel++;
         this.currentBet = to;
-        p.lastAction = p.allIn ? 'All-in' : wasBet ? 'Bet' : 'Raise';
+        p.lastAction = p.allIn ? 'All-in' : raiseName(this.betLevel);
         break;
       }
       default:
@@ -339,6 +342,7 @@ export class HoldemGame {
     this.currentBet = 0;
     this.minRaise = this.config.bigBlind;
     this.fullRaiseCount = 0;
+    this.betLevel = 0;
     for (const p of this.seats) {
       if (!p || !p.inHand) continue;
       p.hasActed = false;
@@ -488,4 +492,11 @@ export class HoldemGame {
   totalChips(): number {
     return this.seats.reduce((sum, s) => sum + (s ? s.stack + s.bet : 0), 0) + this.pot;
   }
+}
+
+/** What the bet that brings a street to `level` is called: Bet, Raise, 3-Bet, 4-Bet… */
+export function raiseName(level: number): string {
+  if (level <= 1) return 'Bet';
+  if (level === 2) return 'Raise';
+  return `${level}-Bet`;
 }

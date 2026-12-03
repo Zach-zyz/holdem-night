@@ -99,9 +99,9 @@ export function Seat(p: Props) {
       </div>
 
       <div className="tags">
-        {p.blind && !seat.lastAction && <span className="tag">{p.blind}</span>}
         <AnimatePresence mode="popLayout">
-          {seat.lastAction && !p.handName && (
+          {/* Checks, calls and bets are shown on the felt; the seat keeps only folds and all-ins. */}
+          {(seat.lastAction === 'Fold' || seat.lastAction === 'All-in') && !p.handName && (
             <motion.span
               key={seat.lastAction + p.handNumber}
               className={`tag action ${seat.lastAction.toLowerCase().replace(/[^a-z]/g, '')}`}

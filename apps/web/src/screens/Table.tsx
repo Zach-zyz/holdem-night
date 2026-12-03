@@ -8,6 +8,7 @@ import { ChipPile, playerStacks, tableDenoms } from '../components/Chip';
 import { ActionBar } from '../components/ActionBar';
 import { api, reasoningLangPref, type ReasoningLang } from '../net/socket';
 import { sound } from '../sound';
+import { voice, callout } from '../voice';
 import { BuyInModal } from '../components/BuyInModal';
 import { HandReview } from '../components/HandReview';
 
@@ -117,6 +118,13 @@ export function Table({ view, onLeave }: { view: TableView; onLeave: () => void 
   const potPx = px(tall ? POT : { x: POT.x, y: 67 });
   const denoms = tableDenoms(view.smallBlind);
 
+  // Load each player's voice clips once they sit down.
+  const seatKey = view.seats.map((s) => (s ? s.id : '')).join(',');
+  useEffect(() => {
+    view.seats.forEach((s, i) => { if (s && i !== view.mySeat) voice.preload(i, s.voice); });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [seatKey, view.seats.map((s) => JSON.stringify(s?.voice?.keys ?? '')).join()]);
+
   // Detect state changes and launch chip flights + sounds.
   useEffect(() => {
     const prev = prevRef.current;
@@ -139,6 +147,11 @@ export function Table({ view, onLeave }: { view: TableView; onLeave: () => void 
       }
       if (sameHand && ps && !ps.folded && s.folded) sound.fold();
       if (sameHand && ps && s.lastAction === 'Check' && ps.lastAction !== 'Check') sound.check();
+      // Other players call their action out loud, each in their own voice.
+      if (sameHand && ps && i !== view.mySeat && s.lastAction && (s.lastAction !== ps.lastAction || s.bet !== ps.bet)) {
+        const key = callout(s.lastAction);
+        if (key) void voice.say(i, key, s.voice);
+      }
     });
 
     // Bets swept into the pot at the end of a street.
@@ -177,6 +190,7 @@ export function Table({ view, onLeave }: { view: TableView; onLeave: () => void 
     const a = s.lastAction;
     if (a === 'Bet') return 'bet';
     if (a === 'Raise') return 'raise';
+    if (a && /^\d+-Bet$/.test(a)) return 'raise reraise';
     if (a === 'Call') return 'call';
     return view.phase === 'preflop' && (i === view.sbSeat || i === view.bbSeat) ? 'blind' : 'call';
   };
@@ -184,7 +198,8 @@ export function Table({ view, onLeave }: { view: TableView; onLeave: () => void 
     const k = betKind(s, i);
     if (k === 'allin') return 'All-in';
     if (k === 'blind') return i === view.sbSeat ? 'SB' : 'BB';
-    return k === 'bet' ? 'Bet' : k === 'raise' ? 'Raise' : 'Call';
+    if (k === 'bet' || k.startsWith('raise')) return s.lastAction ?? 'Raise';
+    return 'Call';
   };
 
   // Order seats from small blind for staggered dealing.
@@ -221,6 +236,7 @@ export function Table({ view, onLeave }: { view: TableView; onLeave: () => void 
 
   // Settings menu: the language Claude writes its reasoning in.
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [voiceOn, setVoiceOn] = useState(voice.enabled);
   const settingsRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!settingsOpen) return;
@@ -262,26 +278,37 @@ export function Table({ view, onLeave }: { view: TableView; onLeave: () => void 
               🧠 <span className="label">Review #{lastReview}</span>
             </motion.button>
           )}
-          {hasClaude && (
-            <div className="settings-wrap" ref={settingsRef}>
-              <button className="btn small ghost" onClick={() => setSettingsOpen((o) => !o)} title="Settings" aria-expanded={settingsOpen}>⚙</button>
-              <AnimatePresence>
-                {settingsOpen && (
-                  <motion.div className="settings-menu" initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }}>
-                    <div className="section-label">Claude's reasoning language</div>
-                    <div className="segmented">
-                      {(['en', 'zh'] as const).map((l) => (
-                        <button key={l} className={view.reasoningLang === l ? 'on' : ''} disabled={!canSetLang} onClick={() => setLang(l)}>
-                          {l === 'en' ? 'English' : '中文'}
-                        </button>
-                      ))}
-                    </div>
-                    <div className="muted small">{canSetLang ? 'Applies from Claude’s next decision.' : 'Only the host can change this.'}</div>
-                  </motion.div>
-                )}
-              </AnimatePresence>
-            </div>
-          )}
+          <div className="settings-wrap" ref={settingsRef}>
+            <button className="btn small ghost" onClick={() => setSettingsOpen((o) => !o)} title="Settings" aria-expanded={settingsOpen}>⚙</button>
+            <AnimatePresence>
+              {settingsOpen && (
+                <motion.div className="settings-menu" initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }}>
+                  <div className="section-label">Players' voices</div>
+                  <div className="segmented">
+                    {[true, false].map((on) => (
+                      <button key={String(on)} className={voiceOn === on ? 'on' : ''} disabled={!voice.supported} onClick={() => { voice.setEnabled(on); setVoiceOn(on); }}>
+                        {on ? 'On' : 'Off'}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="muted small">{voice.supported ? 'Each player calls their action out loud in their own voice.' : 'This browser can’t speak.'}</div>
+                  {hasClaude && (
+                    <>
+                      <div className="section-label">Claude's reasoning language</div>
+                      <div className="segmented">
+                        {(['en', 'zh'] as const).map((l) => (
+                          <button key={l} className={view.reasoningLang === l ? 'on' : ''} disabled={!canSetLang} onClick={() => setLang(l)}>
+                            {l === 'en' ? 'English' : '中文'}
+                          </button>
+                        ))}
+                      </div>
+                      <div className="muted small">{canSetLang ? 'Applies from Claude’s next decision.' : 'Only the host can change this.'}</div>
+                    </>
+                  )}
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </div>
           {me && view.started && (
             <button className="btn small ghost buy-btn" onClick={() => setBuyInOpen(true)} title="Buy more chips">+ Chips</button>
           )}
@@ -371,10 +398,27 @@ export function Table({ view, onLeave }: { view: TableView; onLeave: () => void 
                   transition={{ delay: 0.35 }}
                 >
                   <ChipPile amount={s.bet} denoms={denoms} perStack={10} maxStacks={4} />
-                  <motion.span className={`bet-tag ${betKind(s, i)}`} key={s.bet} initial={{ y: -4, opacity: 0 }} animate={{ y: 0, opacity: 1 }} transition={{ delay: 0.35 }}>
+                  <motion.span className={`bet-tag ${betKind(s, i).split(' ').map((k) => `is-${k}`).join(' ')}`} key={s.bet} initial={{ y: -4, opacity: 0 }} animate={{ y: 0, opacity: 1 }} transition={{ delay: 0.35 }}>
                     <span className="verb">{betVerb(s, i)}</span>
                     <span className="sum">{formatChips(s.bet)}</span>
                   </motion.span>
+                </motion.div>
+              );
+            })}
+
+            {/* Checks, on the felt where a bet would go */}
+            {view.seats.map((s, i) => {
+              if (!s || s.bet > 0 || s.lastAction !== 'Check' || view.phase === 'complete') return null;
+              const p = betPx(i);
+              return (
+                <motion.div
+                  key={`check-${i}-${view.handNumber}-${view.phase}`}
+                  className="bet"
+                  style={{ left: p.x, top: p.y }}
+                  initial={{ opacity: 0, scale: 0.6, y: 6 }}
+                  animate={{ opacity: 1, scale: 1, y: 0 }}
+                >
+                  <span className="bet-tag is-check"><span className="verb">Check</span><span className="sum">✓</span></span>
                 </motion.div>
               );
             })}

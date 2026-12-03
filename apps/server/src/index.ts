@@ -9,7 +9,9 @@ import type { Action, Difficulty, HandReview } from '@poker/engine';
 const envFile = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../.env');
 if (existsSync(envFile)) process.loadEnvFile(envFile);
 
-import { RoomManager, type Room } from './rooms';
+import { RoomManager, type MemberAccount, type Room } from './rooms';
+import { openDb } from './db';
+import { Accounts, AuthError, VOICE_KEYS, type User } from './accounts';
 import { llmStatus, refreshLlmStatus } from './bots';
 
 const PORT = Number(process.env.SERVER_PORT || process.env.PORT || 3001);
@@ -22,11 +24,85 @@ const io = new Server(http, { cors: { origin: process.env.NODE_ENV === 'producti
 const rooms = new RoomManager(io);
 
 app.get('/healthz', (_req, res) => res.send('ok'));
+
+// ───────────── Accounts ─────────────
+let accounts: Accounts | null = null;
+let db: Awaited<ReturnType<typeof openDb>> | null = null;
+try {
+  db = await openDb();
+  accounts = new Accounts(db);
+  console.log(`[db] accounts stored in ${db.kind === 'postgres' ? 'Postgres (DATABASE_URL)' : 'the local database in ./data'}`);
+} catch (e) {
+  console.error('[db] could not open the database; accounts are off:', (e as Error).message);
+}
+rooms.onRecord = (userId, record) => {
+  accounts?.recordGame(userId, record).catch((e) => console.error('[db] saving a game failed:', e));
+};
+
+type Req = express.Request & { user?: User; token?: string };
+const bearer = (req: express.Request) => (req.headers.authorization ?? '').replace(/^Bearer /, '');
+const needAccounts: express.RequestHandler = (_req, res, next) => {
+  if (!accounts) res.status(503).json({ error: 'Accounts are not available on this server' });
+  else next();
+};
+const needUser: express.RequestHandler = async (req: Req, res, next) => {
+  const user = await accounts!.userFor(bearer(req)).catch(() => null);
+  if (!user) { res.status(401).json({ error: 'Please log in again' }); return; }
+  req.user = user;
+  req.token = bearer(req);
+  next();
+};
+const handle = (fn: (req: Req, res: express.Response) => Promise<void>): express.RequestHandler => async (req, res) => {
+  try {
+    await fn(req, res);
+  } catch (e) {
+    if (e instanceof AuthError) res.status(400).json({ error: e.message });
+    else { console.error(e); res.status(500).json({ error: 'Something went wrong' }); }
+  }
+};
+const json = express.json({ limit: '10kb' });
+
+app.post('/api/auth/signup', needAccounts, json, handle(async (req, res) => {
+  res.json(await accounts!.signup(req.body?.username, req.body?.password));
+}));
+app.post('/api/auth/login', needAccounts, json, handle(async (req, res) => {
+  res.json(await accounts!.login(req.body?.username, req.body?.password));
+}));
+app.post('/api/auth/logout', needAccounts, handle(async (req, res) => {
+  await accounts!.logout(bearer(req));
+  res.json({ ok: true });
+}));
+app.get('/api/me', needAccounts, needUser, handle(async (req, res) => {
+  res.json({ user: req.user, voices: await accounts!.voices(req.user!.id) });
+}));
+app.get('/api/me/history', needAccounts, needUser, handle(async (req, res) => {
+  res.json(await accounts!.history(req.user!.id));
+}));
+app.put('/api/me/voices/:key', needAccounts, needUser, express.raw({ type: '*/*', limit: '400kb' }), handle(async (req, res) => {
+  await accounts!.saveVoice(req.user!.id, req.params.key, Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0));
+  const voices = await accounts!.voices(req.user!.id);
+  rooms.updateVoice(req.user!.id, voices);
+  res.json({ voices });
+}));
+app.delete('/api/me/voices/:key', needAccounts, needUser, handle(async (req, res) => {
+  await accounts!.deleteVoice(req.user!.id, req.params.key);
+  const voices = await accounts!.voices(req.user!.id);
+  rooms.updateVoice(req.user!.id, voices);
+  res.json({ voices });
+}));
+// Anyone at a table can hear a player's recorded calls; ?v= changes whenever the player re-records.
+app.get('/api/voices/:userId/:key', needAccounts, handle(async (req, res) => {
+  if (!(VOICE_KEYS as readonly string[]).includes(req.params.key)) { res.status(404).end(); return; }
+  const data = await accounts!.voice(req.params.userId, req.params.key);
+  if (!data) { res.status(404).end(); return; }
+  res.set('Content-Type', 'audio/wav').set('Cache-Control', 'public, max-age=31536000, immutable').send(data);
+}));
+app.use('/api', (_req, res) => res.status(404).json({ error: 'Not found' }));
 app.get('/api/config', async (req, res) => {
   // Re-check the Claude login when asked (e.g. after the player just logged in), else use the cached result.
   await Promise.race([refreshLlmStatus(req.query.recheck === '1'), new Promise((r) => setTimeout(r, 15000))]);
   const llm = llmStatus();
-  res.json({ llmAvailable: llm.available, llm });
+  res.json({ llmAvailable: llm.available, llm, accounts: db ? db.kind : null });
 });
 refreshLlmStatus(); // check the Claude login in the background at start-up
 if (existsSync(webDist)) {
@@ -41,6 +117,23 @@ io.on('connection', (socket) => {
   // Which room/player this socket is acting as.
   let room: Room | null = null;
   let playerId: string | null = null;
+  // The account this connection is logged in to (sent by the page with 'auth').
+  let account: MemberAccount | undefined;
+  let authReady: Promise<unknown> = Promise.resolve();
+  // Re-read the player's recorded calls when they take a seat: they may have recorded since logging in.
+  const freshAccount = async () => {
+    await authReady;
+    if (account && accounts) account = { ...account, voice: await accounts.voices(account.userId).catch(() => account!.voice) };
+  };
+
+  socket.on('auth', (opts: any, ack?: (r: { ok: boolean; user?: User | null }) => void) => {
+    authReady = (async () => {
+      const user = accounts ? await accounts.userFor(opts?.token).catch(() => null) : null;
+      account = user ? { userId: user.id, voice: await accounts!.voices(user.id).catch(() => ({})) } : undefined;
+      if (room && playerId) room.setAccount(playerId, account);
+      ack?.({ ok: true, user });
+    })();
+  });
 
   const guard = (ack: Ack | undefined, fn: () => void) => {
     try {
@@ -51,7 +144,8 @@ io.on('connection', (socket) => {
   };
   const isHost = () => room && playerId && room.hostId === playerId;
 
-  socket.on('createRoom', (opts: any, ack?: Ack) =>
+  socket.on('createRoom', async (opts: any, ack?: Ack) => {
+    await freshAccount();
     guard(ack, () => {
       if (room && playerId) room.leave(playerId);
       const difficulty = DIFFICULTIES.includes(opts?.difficulty) ? opts.difficulty : 'medium';
@@ -67,15 +161,17 @@ io.on('connection', (socket) => {
           reasoningLang: opts?.reasoningLang === 'zh' ? 'zh' : 'en',
         },
         socket.id,
+        account,
       );
       room = r;
       playerId = member.id;
       ack?.({ ok: true, code: r.code, playerId: member.id });
       r.broadcast();
-    }),
-  );
+    });
+  });
 
-  socket.on('joinRoom', (opts: any, ack?: Ack) =>
+  socket.on('joinRoom', async (opts: any, ack?: Ack) => {
+    await freshAccount();
     guard(ack, () => {
       const r = rooms.get(String(opts?.code ?? ''));
       if (!r) throw new Error('Room not found. Check the code and try again.');
@@ -83,13 +179,14 @@ io.on('connection', (socket) => {
       const reclaimed = opts?.playerId ? r.reconnect(String(opts.playerId), socket.id) : null;
       if (!reclaimed && r.mode === 'ai') throw new Error('That is a private game vs AI.');
       if (room && playerId && (room !== r || reclaimed?.id !== playerId)) room.leave(playerId);
-      const member = reclaimed ?? r.addHuman(String(opts?.name ?? ''), socket.id);
+      const member = reclaimed ?? r.addHuman(String(opts?.name ?? ''), socket.id, undefined, account);
+      if (reclaimed) r.setAccount(member.id, account);
       room = r;
       playerId = member.id;
       ack?.({ ok: true, code: r.code, playerId: member.id });
       r.schedule();
-    }),
-  );
+    });
+  });
 
   socket.on('addBot', (opts: any, ack?: Ack) =>
     guard(ack, () => {
@@ -201,3 +298,15 @@ io.on('connection', (socket) => {
 });
 
 http.listen(PORT, () => console.log(`♠ Poker server on http://localhost:${PORT}`));
+
+// Close the database cleanly on shutdown (and on dev reloads), so the local copy is never left half-written.
+let closing = false;
+for (const sig of ['SIGTERM', 'SIGINT'] as const) {
+  process.on(sig, async () => {
+    if (closing) return;
+    closing = true;
+    http.close();
+    await db?.close().catch(() => {});
+    process.exit(0);
+  });
+}

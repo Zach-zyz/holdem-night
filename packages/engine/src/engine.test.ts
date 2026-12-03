@@ -141,3 +141,21 @@ describe('equity', () => {
     expect(preflopStrength(['As', 'Ah'])).toBeGreaterThan(preflopStrength(['7d', '2c']));
   });
 });
+
+describe('raise names', () => {
+  it('counts 3-bets and 4-bets preflop, and bet/raise/3-bet postflop', () => {
+    const g = new HoldemGame({ smallBlind: 5, bigBlind: 10, maxSeats: 4 });
+    for (let i = 0; i < 4; i++) g.sit(i, `p${i}`, `P${i}`, 10_000);
+    g.startHand();
+    const raise = (to: number) => { const s = g.toAct; g.act(s, { type: 'raise', amount: to }); return g.seats[s]!.lastAction; };
+    expect(raise(30)).toBe('Raise');
+    expect(raise(90)).toBe('3-Bet');
+    expect(raise(270)).toBe('4-Bet');
+    expect(raise(800)).toBe('5-Bet');
+    while (!g.roundOver) g.act(g.toAct, { type: 'call' });
+    g.advance();
+    expect(raise(100)).toBe('Bet');
+    expect(raise(300)).toBe('Raise');
+    expect(raise(900)).toBe('3-Bet');
+  });
+});

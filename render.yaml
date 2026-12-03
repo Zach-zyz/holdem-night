@@ -9,3 +9,5 @@ services:
         value: "1" # Claude bots only with an API key, never a personal subscription
       - key: ANTHROPIC_API_KEY
         sync: false # optional: enables the Claude AI opponent (billed per use)
+      - key: DATABASE_URL
+        sync: false # Postgres for accounts, history and recorded voices (e.g. a free Neon database)

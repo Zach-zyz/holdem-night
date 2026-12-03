@@ -3,7 +3,14 @@ import { HoldemGame, HandResult, LegalActions, Phase } from './game';
 
 export type Difficulty = 'easy' | 'medium' | 'hard' | 'llm';
 
+/** Calls a logged-in player recorded themselves: key → version. Played from /api/voices/:userId/:key. */
+export interface SeatVoice {
+  userId: string;
+  keys: Record<string, number>;
+}
+
 export interface PublicSeat {
+  voice?: SeatVoice;
   seat: number;
   id: string;
   name: string;
@@ -114,6 +121,8 @@ export interface TableView extends RoomExtra {
   bbSeat: number;
   toAct: number;
   currentBet: number;
+  /** Bets made on this street (the big blind counts preflop); a raise now would be raiseName(betLevel + 1). */
+  betLevel: number;
   bigBlind: number;
   smallBlind: number;
   seats: (PublicSeat | null)[];
@@ -123,6 +132,7 @@ export interface TableView extends RoomExtra {
 }
 
 export interface SeatMeta {
+  voice?: SeatVoice;
   isBot: boolean;
   difficulty?: Difficulty;
   connected: boolean;
@@ -157,6 +167,7 @@ export function buildView(
       connected: m.connected,
       isHost: s.id === extra.hostId,
       chat: m.chat ?? null,
+      voice: m.voice,
     };
   });
   const bets = game.seats.reduce((a, s) => a + (s?.bet ?? 0), 0);
@@ -172,6 +183,7 @@ export function buildView(
     bbSeat: game.bbSeat,
     toAct: game.roundOver ? -1 : game.toAct,
     currentBet: game.currentBet,
+    betLevel: game.betLevel,
     bigBlind: game.config.bigBlind,
     smallBlind: game.config.smallBlind,
     seats,

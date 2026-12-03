@@ -6,8 +6,10 @@ import { AiSetup } from './screens/AiSetup';
 import { Lobby } from './screens/Lobby';
 import { Table } from './screens/Table';
 import { Summary } from './screens/Summary';
+import { Profile } from './screens/Profile';
+import { authSocket } from './net/account';
 
-type Screen = 'home' | 'aiSetup' | 'room';
+type Screen = 'home' | 'aiSetup' | 'room' | 'profile';
 
 export default function App() {
   const [screen, setScreen] = useState<Screen>('home');
@@ -34,7 +36,8 @@ export default function App() {
 
   useEffect(() => {
     const onState = (v: TableView) => setView(v);
-    const onConnect = () => { setConnected(true); setEverConnected(true); rejoin(); };
+    // Say who we are (if logged in) before taking a seat, so the table knows our account.
+    const onConnect = () => { setConnected(true); setEverConnected(true); void authSocket().then(rejoin); };
     const onDisconnect = () => setConnected(false);
     socket.on('state', onState);
     socket.on('connect', onConnect);
@@ -61,6 +64,7 @@ export default function App() {
 
   let content;
   if (restoring) content = <div className="center-screen muted">Reconnecting…</div>;
+  else if (screen === 'profile') content = <Profile onBack={() => setScreen('home')} />;
   else if (screen === 'aiSetup') content = <AiSetup onBack={() => setScreen('home')} onEntered={entered} />;
   else if (screen === 'room' && view) {
     if (view.ended) {
@@ -71,7 +75,7 @@ export default function App() {
       content = <Table view={view} onLeave={() => leave()} />;
     }
   } else if (screen === 'room') content = <div className="center-screen muted">Loading table…</div>;
-  else content = <Home onPlayAi={() => setScreen('aiSetup')} onEntered={entered} />;
+  else content = <Home onPlayAi={() => setScreen('aiSetup')} onEntered={entered} onProfile={() => setScreen('profile')} />;
 
   return (
     <>
