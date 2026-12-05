@@ -408,6 +408,7 @@ input:focus, select:focus { border-color: var(--gold); }
 .chip-btn.on { border-color: var(--gold); color: var(--gold); }
 
 @media (max-width: 640px) {
+  .wide-only { display: none; }
   .bubble {
     max-width: 120px; font-size: 0.7rem; line-height: 1.25; padding: 0.3rem 0.5rem;
     display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
@@ -742,3 +743,31 @@ input.num { margin-top: 0.5rem; text-align: center; font-weight: 700; }
   .action-bar .hint { font-size: 0.7rem; }
   .toasts { top: 2.6rem; }
 }
+
+/* ───────── Pause ───────── */
+.table-screen > .topbar { position: relative; z-index: 45; }
+.pause-overlay {
+  position: fixed; inset: 0; z-index: 40;
+  background: rgba(4, 8, 6, 0.72); backdrop-filter: blur(3px);
+  display: grid; place-items: center; padding: 1rem;
+}
+.pause-card {
+  background: rgba(14, 22, 18, 0.95); border: 1px solid var(--line); border-radius: 18px;
+  padding: 1.4rem 1.6rem; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 0.6rem;
+  max-width: 340px; box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
+}
+.pause-card h2 { margin: 0; }
+.pause-icon { font-size: 2rem; color: var(--gold); }
+.pause-card .btn { min-width: 160px; margin-top: 0.4rem; }
+
+/* ───────── One Claude model per bot ───────── */
+.bot-models { display: flex; flex-direction: column; gap: 0.35rem; margin-top: 0.5rem; }
+.bot-model-row { display: flex; align-items: center; justify-content: space-between; gap: 0.6rem; font-size: 0.85rem; }
+.bot-model-row > span { flex: 0 1 auto; min-width: 5.5em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bot-model-row .model-select { flex: 0 1 11em; min-width: 0; }
+.model-select {
+  background: rgba(255, 255, 255, 0.06); color: inherit; border: 1px solid var(--line); border-radius: 999px;
+  padding: 0.25rem 0.6rem; font: inherit; font-size: 0.8rem; font-weight: 600; cursor: pointer;
+}
+.model-select:disabled { opacity: 0.5; cursor: default; }
+.model-select option { background: #14201a; color: #fff; }

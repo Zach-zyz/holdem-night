@@ -7,7 +7,7 @@ import { formatChips } from '../components/Chips';
 import { ChipPile, playerStacks, tableDenoms } from '../components/Chip';
 import { ActionBar } from '../components/ActionBar';
 import { api, reasoningLangPref, type ReasoningLang } from '../net/socket';
-import { ModelPicker } from '../components/ModelPicker';
+import { ModelPicker, BotModelSelect } from '../components/ModelPicker';
 import { sound } from '../sound';
 import { voice, callout } from '../voice';
 import { BuyInModal } from '../components/BuyInModal';
@@ -273,7 +273,7 @@ export function Table({ view, onLeave }: { view: TableView; onLeave: () => void 
         <button className="btn small ghost" onClick={onLeave}>← Leave</button>
         <div className="topbar-mid">
           {view.mode === 'human' && <span className="pill">Room <b>{view.roomCode}</b></span>}
-          <span className="pill blinds-pill">Blinds {view.smallBlind}/{view.bigBlind}</span>
+          <span className="pill blinds-pill"><span className="wide-only">Blinds </span>{view.smallBlind}/{view.bigBlind}</span>
           {view.handNumber > 0 && <span className="pill hand-pill">Hand #{view.handNumber}</span>}
         </div>
         <div className="row gap">
@@ -314,6 +314,14 @@ export function Table({ view, onLeave }: { view: TableView; onLeave: () => void 
                         ))}
                       </div>
                       <ModelPicker value={view.claudeModel} disabled={!canSetLang} onChange={(m) => api.setClaudeModel(m)} />
+                      <div className="bot-models">
+                        {view.seats.filter((s) => s?.isBot && s.difficulty === 'llm').map((s) => (
+                          <label key={s!.id} className="bot-model-row">
+                            <span>{s!.name}</span>
+                            <BotModelSelect value={s!.model ?? view.claudeModel} disabled={!canSetLang} onChange={(m) => api.setBotModel(s!.id, m)} />
+                          </label>
+                        ))}
+                      </div>
                       <div className="muted small">{canSetLang ? 'Changes apply from Claude’s next decision.' : 'Only the host can change these.'}</div>
                     </>
                   )}
@@ -325,11 +333,29 @@ export function Table({ view, onLeave }: { view: TableView; onLeave: () => void 
             <button className="btn small ghost buy-btn" onClick={() => setBuyInOpen(true)} title="Buy more chips">+ Chips</button>
           )}
           <button className={`btn small ${iVoted ? 'primary' : 'ghost'}`} onClick={onEndClick}>
-            {view.mode === 'human' && iVoted ? `Cancel end (${view.endVotes.length}/${view.endVoters.length})` : 'End game'}
+            {view.mode === 'human' && iVoted ? `Cancel end (${view.endVotes.length}/${view.endVoters.length})` : <>End<span className="wide-only"> game</span></>}
           </button>
+          {me && view.started && !view.ended && (
+            <button className={`btn small ${view.paused ? 'primary' : 'ghost'} pause-btn`} onClick={() => api.pause(!view.paused)} title={view.paused ? 'Resume' : 'Pause the game'}>
+              {view.paused ? '▶' : '⏸'}
+            </button>
+          )}
           <button className="btn small ghost" onClick={() => setMuted(sound.toggle())} title="Sound">{muted ? '🔇' : '🔊'}</button>
         </div>
       </header>
+
+      <AnimatePresence>
+        {view.paused && !view.ended && (
+          <motion.div className="pause-overlay" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+            <div className="pause-card">
+              <div className="pause-icon">⏸</div>
+              <h2>Paused</h2>
+              <div className="muted">{view.paused.by === me?.name ? 'You paused the game.' : `${view.paused.by} paused the game.`} Every clock is stopped.</div>
+              {me && <button className="btn primary big" onClick={() => api.pause(false)}>Resume</button>}
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       <AnimatePresence>
         {view.mode === 'human' && view.endVotes.length > 0 && (

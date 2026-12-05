@@ -31,6 +31,8 @@ interface Member {
   socketId: string | null;
   isBot: boolean;
   difficulty?: Difficulty;
+  /** A Claude bot's own model; unset means the room's model. */
+  model?: string;
   connected: boolean;
   chat: string | null;
   stats: { hands: number; decisions: number; voluntary: number; aggressive: number; vpipHands: number; calls: number };
@@ -93,6 +95,8 @@ export interface CreateOptions extends Partial<Settings> {
   mode: 'ai' | 'human';
   bots?: number;
   difficulty?: Difficulty;
+  /** A Claude model for each bot in an AI game, in seat order; missing ones use claudeModel. */
+  botModels?: (string | undefined)[];
 }
 
 export function validateSettings(s: Partial<Settings>): Settings {
@@ -196,7 +200,7 @@ export class Room {
     return m;
   }
 
-  addBot(difficulty: Difficulty) {
+  addBot(difficulty: Difficulty, model?: string) {
     if (difficulty === 'llm' && !llmAvailable()) throw new Error('Claude bot is not configured on this server');
     const used = new Set([...this.ledger.values()].map((m) => m.name));
     const pool = BOT_NAMES.filter((n) => !used.has(n));
@@ -205,7 +209,13 @@ export class Room {
     this.seatMember({
       id: randomUUID(), name, socketId: null, isBot: true, difficulty, connected: true, chat: null, stats: newStats(),
       persona: randomPersona(Math.random, taken), tilt: 0, tiltEvents: 0,
+      model: difficulty === 'llm' ? claudeModel(model) ?? undefined : undefined,
     });
+  }
+
+  /** The model a Claude bot plays with. */
+  modelOf(m: Member) {
+    return m.model ?? this.settings.claudeModel;
   }
 
   removeSeat(seat: number) {
@@ -239,7 +249,60 @@ export class Room {
     const m = claudeModel(model);
     if (!m) throw new Error('Unknown model');
     this.settings = { ...this.settings, claudeModel: m };
+    for (const b of this.members.values()) delete b.model; // "all bots" means all of them
     this.broadcast();
+  }
+
+  /** One Claude bot's model; applies from its next decision. */
+  setBotModel(botId: string, model: string) {
+    const m = claudeModel(model);
+    if (!m) throw new Error('Unknown model');
+    const b = this.members.get(botId);
+    if (!b?.isBot || b.difficulty !== 'llm') throw new Error('That player is not a Claude bot');
+    b.model = m;
+    this.broadcast();
+  }
+
+  // ───────────── Pause ─────────────
+
+  /** Pausing stops every clock: turns, the next deal, the run-it-twice choice, and the bots. */
+  paused: { by: string; at: number } | null = null;
+  /** A bot's move that came in while paused; it is played on resume. */
+  private onResume: (() => void) | null = null;
+  /** A bot is deciding (its decision is still on the way). */
+  private botBusy = false;
+  /** A bot's decided move waiting for its "think time"; kept across a pause. */
+  private botMove: (() => void) | null = null;
+
+  pause(id: string) {
+    const m = this.members.get(id);
+    if (!m || m.isBot) throw new Error('Only players at the table can pause');
+    if (!this.started || this.ended) throw new Error('The game is not running');
+    if (this.paused) return;
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = null;
+    if (this.botMove) this.onResume = this.botMove; // a bot already decided: it moves after the pause
+    this.paused = { by: m.name, at: Date.now() };
+    this.broadcast();
+  }
+
+  resume(id: string) {
+    const m = this.members.get(id);
+    if (!m || m.isBot) throw new Error('Only players at the table can resume');
+    if (!this.paused) return;
+    // Clocks pick up where they stopped.
+    const away = Date.now() - this.paused.at;
+    if (this.turnDeadline !== null) this.turnDeadline += away;
+    if (this.nextDeadline !== null) this.nextDeadline += away;
+    if (this.runChoice && !this.runChoice.decided) this.runChoice.deadline += away;
+    this.paused = null;
+    const fn = this.onResume;
+    this.onResume = null;
+    if (fn) {
+      fn();
+      this.broadcast();
+    } else if (this.botBusy) this.broadcast(); // its move is played when it arrives
+    else this.schedule();
   }
 
   /** A player logged in (or out, or changed their recorded voice) while at the table. */
@@ -433,6 +496,8 @@ export class Room {
     this.current = null;
     this.applyPending();
     this.ended = true;
+    this.paused = null;
+    this.onResume = null;
     this.turnDeadline = null;
     // The bots' styles are revealed now that the game is over.
     const personas = new Map([...this.members.values()].flatMap((m) => (m.persona ? [[m.id, reveal(m.persona, m.tiltEvents ?? 0)] as const] : [])));
@@ -464,6 +529,7 @@ export class Room {
     if (this.ended) throw new Error('The game has ended');
     const seat = this.game.seatOf(id);
     if (seat < 0) throw new Error('Not seated');
+    if (this.paused) throw new Error('The game is paused');
     this.applyAction(seat, action);
   }
 
@@ -792,7 +858,7 @@ export class Room {
       this.broadcast();
     };
     if (m.difficulty === 'llm') {
-      claudeRebuy(spot, { lang: this.settings.reasoningLang, model: this.settings.claudeModel }).then(done, () => done(ruleRebuy(spot)));
+      claudeRebuy(spot, { lang: this.settings.reasoningLang, model: this.modelOf(m) }).then(done, () => done(ruleRebuy(spot)));
     } else done(ruleRebuy(spot));
   }
 
@@ -858,6 +924,11 @@ export class Room {
     }
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
+    if (this.paused) {
+      this.broadcast(); // everything waits for resume
+      return;
+    }
+    this.botMove = null;
     const g = this.game;
     const key = `${g.handNumber}|${g.phase}|${g.toAct}|${this.actionCount}|${g.roundOver}`;
     // Rescheduling within the same turn (e.g. someone joins) must not reset the clock.
@@ -866,8 +937,16 @@ export class Room {
     this.turnDeadline = null;
     const v = ++this.version;
     const later = (ms: number, fn: () => void | Promise<void>) => {
+      if (this.paused) {
+        this.onResume = () => later(ms, fn);
+        return;
+      }
       this.timer = setTimeout(async () => {
         if (v !== this.version) return;
+        if (this.paused) {
+          this.onResume = () => later(0, fn);
+          return;
+        }
         try {
           await fn();
         } catch (e) {
@@ -947,8 +1026,9 @@ export class Room {
         later(0, async () => {
           const started = Date.now();
           const bot = bots[m.difficulty ?? 'medium'];
+          this.botBusy = true;
           const positions = Object.fromEntries((this.current?.players ?? []).map((p) => [p.seat, p.position]));
-          const decision = await bot.decide({
+          const decision = await Promise.resolve(bot.decide({
             game: g,
             seat,
             aggressionOf: this.aggressionOf,
@@ -957,13 +1037,13 @@ export class Room {
             profileOf: this.profileOf,
             isHuman: (pid) => !this.members.get(pid)?.isBot,
             lang: this.settings.reasoningLang,
-            model: this.settings.claudeModel,
+            model: this.modelOf(m),
             persona: m.persona,
             tilt: m.tilt ?? 0,
             tiltNote: m.tiltNote,
             self: m.hud,
             notesOn: (pid) => m.notes?.get(pid) ?? [],
-          });
+          })).finally(() => { this.botBusy = false; });
           // A note about another player waits for the end of the hand.
           let note: string | undefined;
           if (decision.opponentNote) {
@@ -975,7 +1055,8 @@ export class Room {
           }
           if (v !== this.version || g.toAct !== seat) return;
           const wait = Math.max(400, thinkTime(g, seat, decision.action) - (Date.now() - started));
-          later(wait, () => {
+          const move = () => {
+            this.botMove = null;
             if (g.toAct !== seat) return;
             if (decision.chat) m.chat = decision.chat;
             try {
@@ -984,7 +1065,9 @@ export class Room {
               const legal = g.legalActions(seat);
               this.applyAction(seat, { type: legal?.canCheck ? 'check' : 'fold' });
             }
-          });
+          };
+          this.botMove = () => later(300, move);
+          later(wait, move);
         });
       } else {
         // Disconnected players get a short clock; connected ones the full turn.
@@ -1008,7 +1091,7 @@ export class Room {
       (mid) => {
         const m = this.members.get(mid);
         return {
-          isBot: m?.isBot ?? false, difficulty: m?.difficulty, connected: m?.connected ?? false, chat: m?.chat ?? null,
+          isBot: m?.isBot ?? false, difficulty: m?.difficulty, model: m?.isBot && m.difficulty === 'llm' ? this.modelOf(m) : undefined, connected: m?.connected ?? false, chat: m?.chat ?? null,
           voice: m?.account && Object.keys(m.account.voice).length ? { userId: m.account.userId, keys: m.account.voice } : undefined,
         };
       },
@@ -1029,6 +1112,7 @@ export class Room {
         nextDeadline: this.nextDeadline,
         reasoningLang: this.settings.reasoningLang,
         claudeModel: this.settings.claudeModel,
+        paused: this.paused,
         format: this.settings.format,
         places: Object.fromEntries([...this.ledger.values()].flatMap((l) => (l.place ? [[l.id, l.place]] : []))),
         runChoice:
@@ -1100,7 +1184,7 @@ export class RoomManager {
     this.rooms.set(code, room);
     if (opts.mode === 'ai') {
       const n = Math.max(1, Math.min(MAX_SEATS - 1, opts.bots ?? 3));
-      for (let i = 0; i < n; i++) room.addBot(opts.difficulty ?? 'medium');
+      for (let i = 0; i < n; i++) room.addBot(opts.difficulty ?? 'medium', opts.botModels?.[i]);
       room.start();
     } else {
       room.broadcast();

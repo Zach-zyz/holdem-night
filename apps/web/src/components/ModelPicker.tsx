@@ -24,3 +24,15 @@ export function ModelPicker({ value, onChange, disabled }: { value: string; onCh
     </>
   );
 }
+
+/** A compact model choice for one Claude bot. `value` '' means "same as the rest". */
+export function BotModelSelect({ value, onChange, disabled, allowDefault }: { value: string; onChange: (m: string) => void; disabled?: boolean; allowDefault?: string }) {
+  return (
+    <select className="model-select" value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)}>
+      {allowDefault !== undefined && <option value="">{allowDefault}</option>}
+      {CLAUDE_MODELS.map((m) => (
+        <option key={m.id} value={m.id}>{m.label}</option>
+      ))}
+    </select>
+  );
+}

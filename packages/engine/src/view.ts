@@ -26,6 +26,8 @@ export interface PublicSeat {
   cards: (Card | null)[];
   isBot: boolean;
   difficulty?: Difficulty;
+  /** A Claude bot's model id. */
+  model?: string;
   connected: boolean;
   isHost: boolean;
   chat?: string | null;
@@ -115,6 +117,8 @@ export interface RoomExtra {
   reasoningLang: 'en' | 'zh';
   /** Model the Claude bots use (an id from CLAUDE_MODELS). */
   claudeModel: string;
+  /** Set while the game is paused: who paused it and when. */
+  paused: { by: string; at: number } | null;
   /** Cash table (rebuys allowed; broke bots buy back in) or knockout (broke players are out). */
   format: GameFormat;
   /** Knockout: places of players already out, by id. */
@@ -172,6 +176,7 @@ export interface SeatMeta {
   voice?: SeatVoice;
   isBot: boolean;
   difficulty?: Difficulty;
+  model?: string;
   connected: boolean;
   chat?: string | null;
 }
@@ -201,6 +206,7 @@ export function buildView(
       cards: s.hole.map((c) => (visible ? c : null)),
       isBot: m.isBot,
       difficulty: m.difficulty,
+      model: m.model,
       connected: m.connected,
       isHost: s.id === extra.hostId,
       chat: m.chat ?? null,

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import type { Difficulty, TableView } from '@poker/engine';
 import { api, reasoningLangPref, type Stakes } from '../net/socket';
-import { ModelPicker } from '../components/ModelPicker';
+import { ModelPicker, BotModelSelect } from '../components/ModelPicker';
 import { FormatPicker } from '../components/FormatPicker';
 import { StakesPicker, stakesError } from '../components/StakesPicker';
 
@@ -75,6 +75,9 @@ export function Lobby({ view, onLeave }: { view: TableView; onLeave: () => void 
                   {p!.isBot && <span className="tag">{p!.difficulty === 'llm' ? 'Claude' : p!.difficulty}</span>}
                   {!p!.connected && <span className="tag red">offline</span>}
                 </span>
+                {p!.isBot && p!.difficulty === 'llm' && (
+                  <BotModelSelect value={p!.model ?? view.claudeModel} disabled={!isHost} onChange={(m) => run(api.setBotModel(p!.id, m))} />
+                )}
                 {isHost && p!.seat !== view.mySeat && (
                   <button className="icon-btn" title="Remove" onClick={() => run(api.removeSeat(p!.seat))}>✕</button>
                 )}
@@ -101,6 +104,7 @@ export function Lobby({ view, onLeave }: { view: TableView; onLeave: () => void 
         {players.some((p) => p!.isBot && p!.difficulty === 'llm') && (
           <>
             <ModelPicker value={view.claudeModel} disabled={!isHost} onChange={(m) => run(api.setClaudeModel(m))} />
+            <div className="muted small">Sets every Claude bot; pick one per bot in the list above.</div>
             <div className="section-label">Claude's reasoning language</div>
             <div className="segmented">
               {(['en', 'zh'] as const).map((l) => (

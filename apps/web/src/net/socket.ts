@@ -26,13 +26,13 @@ function call(event: string, payload: unknown = {}): Promise<AckRes> {
 }
 
 export const api = {
-  createRoom: (o: { name: string; mode: 'ai' | 'human'; bots?: number; difficulty?: Difficulty; reasoningLang?: ReasoningLang; claudeModel?: string; format?: GameFormat } & Partial<Stakes>) =>
+  createRoom: (o: { name: string; mode: 'ai' | 'human'; bots?: number; difficulty?: Difficulty; reasoningLang?: ReasoningLang; claudeModel?: string; botModels?: string[]; format?: GameFormat } & Partial<Stakes>) =>
     call('createRoom', o),
   updateSettings: (s: Partial<Stakes> & { format?: GameFormat }) => call('updateSettings', s),
   runChoice: (twice: boolean) => call('runChoice', { twice }),
   voteEnd: (want: boolean) => call('voteEnd', { want }),
   joinRoom: (o: { code: string; name?: string; playerId?: string }) => call('joinRoom', o),
-  addBot: (difficulty: Difficulty) => call('addBot', { difficulty }),
+  addBot: (difficulty: Difficulty, model?: string) => call('addBot', { difficulty, model }),
   removeSeat: (seat: number) => call('removeSeat', { seat }),
   startGame: () => call('startGame'),
   act: (a: Action) => call('action', a),
@@ -41,6 +41,8 @@ export const api = {
   nextHand: () => call('nextHand'),
   setReasoningLang: (lang: ReasoningLang) => call('setReasoningLang', { lang }),
   setClaudeModel: (model: string) => call('setClaudeModel', { model }),
+  setBotModel: (botId: string, model: string) => call('setBotModel', { botId, model }),
+  pause: (paused: boolean) => call('pause', { paused }),
   leave: () => call('leaveRoom'),
 };
 

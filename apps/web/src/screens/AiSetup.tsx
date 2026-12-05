@@ -4,7 +4,7 @@ import type { Difficulty } from '@poker/engine';
 import { api, reasoningLangPref, type ReasoningLang, type Stakes } from '../net/socket';
 import { StakesPicker, defaultStakes, stakesError } from '../components/StakesPicker';
 import { useName } from '../useName';
-import { ModelPicker, claudeModelPref } from '../components/ModelPicker';
+import { ModelPicker, BotModelSelect, claudeModelPref } from '../components/ModelPicker';
 import { FormatPicker, formatPref } from '../components/FormatPicker';
 
 const LEVELS: { id: Difficulty; title: string; desc: string }[] = [
@@ -43,6 +43,8 @@ export function AiSetup({ onBack, onEntered }: { onBack: () => void; onEntered: 
   });
   const [llm, setLlm] = useState<LlmInfo | null>(null);
   const [model, setModel] = useState<string>(claudeModelPref.get() ?? '');
+  /** A model for each opponent; '' = the one picked above. */
+  const [botModels, setBotModels] = useState<string[]>([]);
   const [rechecking, setRechecking] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -66,7 +68,7 @@ export function AiSetup({ onBack, onEntered }: { onBack: () => void; onEntered: 
     localStorage.setItem('poker.stakes', JSON.stringify(stakes));
     setBusy(true);
     reasoningLangPref.set(lang);
-    const res = await api.createRoom({ name, mode: 'ai', bots, difficulty, reasoningLang: lang, claudeModel: model || undefined, format, ...stakes });
+    const res = await api.createRoom({ name, mode: 'ai', bots, difficulty, reasoningLang: lang, claudeModel: model || undefined, botModels: difficulty === 'llm' ? Array.from({ length: bots }, (_, i) => botModels[i] || model || '') : undefined, format, ...stakes });
     setBusy(false);
     if (res.ok) onEntered(res.code!, res.playerId!);
     else setError(res.error ?? 'Could not start game');
@@ -119,7 +121,24 @@ export function AiSetup({ onBack, onEntered }: { onBack: () => void; onEntered: 
 
         {difficulty === 'llm' && (
           <>
-            {llm?.provider !== 'mock' && <ModelPicker value={model} onChange={setModel} />}
+            <ModelPicker value={model} onChange={(m) => { setModel(m); setBotModels([]); }} />
+            {bots > 1 && (
+              <>
+                <div className="section-label">Or a model for each opponent</div>
+                <div className="bot-models">
+                  {Array.from({ length: bots }, (_, i) => (
+                    <label key={i} className="bot-model-row">
+                      <span>Opponent {i + 1}</span>
+                      <BotModelSelect
+                        value={botModels[i] ?? ''}
+                        allowDefault="Same as above"
+                        onChange={(m) => setBotModels((all) => { const next = [...all]; next[i] = m; return next; })}
+                      />
+                    </label>
+                  ))}
+                </div>
+              </>
+            )}
             <div className="section-label">Claude's reasoning language</div>
             <div className="segmented">
               <button className={lang === 'en' ? 'on' : ''} onClick={() => setLang('en')}>English</button>

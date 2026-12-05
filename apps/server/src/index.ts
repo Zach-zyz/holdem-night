@@ -166,6 +166,7 @@ io.on('connection', (socket) => {
           bigBlind: Number(opts?.bigBlind) || undefined,
           reasoningLang: opts?.reasoningLang === 'zh' ? 'zh' : 'en',
           claudeModel: opts?.claudeModel,
+          botModels: Array.isArray(opts?.botModels) ? opts.botModels.slice(0, 8).map((m: unknown) => (typeof m === 'string' ? m : undefined)) : undefined,
           format: opts?.format === 'knockout' ? 'knockout' : 'cash',
         },
         socket.id,
@@ -199,7 +200,7 @@ io.on('connection', (socket) => {
   socket.on('addBot', (opts: any, ack?: Ack) =>
     guard(ack, () => {
       if (!room || !isHost()) throw new Error('Only the host can add bots');
-      room.addBot(DIFFICULTIES.includes(opts?.difficulty) ? opts.difficulty : 'medium');
+      room.addBot(DIFFICULTIES.includes(opts?.difficulty) ? opts.difficulty : 'medium', typeof opts?.model === 'string' ? opts.model : undefined);
       room.schedule();
       ack?.({ ok: true });
     }),
@@ -295,6 +296,24 @@ io.on('connection', (socket) => {
       if (!room || !playerId) throw new Error('Not in a room');
       if (room.mode === 'human' && !isHost()) throw new Error('Only the host can change this');
       room.setClaudeModel(String(opts?.model));
+      ack?.({ ok: true });
+    }),
+  );
+
+  socket.on('setBotModel', (opts: any, ack?: Ack) =>
+    guard(ack, () => {
+      if (!room || !playerId) throw new Error('Not in a room');
+      if (room.mode === 'human' && !isHost()) throw new Error('Only the host can change this');
+      room.setBotModel(String(opts?.botId), String(opts?.model));
+      ack?.({ ok: true });
+    }),
+  );
+
+  socket.on('pause', (opts: any, ack?: Ack) =>
+    guard(ack, () => {
+      if (!room || !playerId) throw new Error('Not in a room');
+      if (opts?.paused === false) room.resume(playerId);
+      else room.pause(playerId);
       ack?.({ ok: true });
     }),
   );

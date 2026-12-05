@@ -75,7 +75,7 @@ export const llmBot: Bot = {
     if (status.provider === 'mock') {
       const d = mediumBot.decide(ctx) as BotDecision;
       const { legal, pot } = info(ctx);
-      const tag = ctx.persona ? `[mock ${ctx.persona.archetype}${(ctx.tilt ?? 0) >= 0.15 ? ' tilted' : ''}]` : '[mock]';
+      const tag = `[mock${ctx.persona ? ` ${ctx.persona.archetype}${(ctx.tilt ?? 0) >= 0.15 ? ' tilted' : ''}` : ''}${ctx.model ? ` · ${ctx.model}` : ''}]`;
       // Some table talk too, so the speech bubbles can be tried out without Claude.
       const lines = ['Ugh, paired board again. Checking, no luck here.', "Even I can't make magic out of this one.", "Let's see what the flop brings.", 'Nice hand.'];
       return {
