@@ -6,8 +6,10 @@ import { Card } from '../components/Card';
 import { formatChips } from '../components/Chips';
 import { ChipPile, playerStacks, tableDenoms } from '../components/Chip';
 import { ActionBar } from '../components/ActionBar';
+import { AssistReport, ChartBrowser } from '../components/Charts';
+import { CoachPanel } from '../components/Coach';
 import { api, reasoningLangPref, type ReasoningLang } from '../net/socket';
-import { ModelPicker, BotModelSelect } from '../components/ModelPicker';
+import { ModelPicker, BotModelSelect, coachModelPref } from '../components/ModelPicker';
 import { sound } from '../sound';
 import { voice, callout } from '../voice';
 import { BuyInModal } from '../components/BuyInModal';
@@ -247,6 +249,8 @@ export function Table({ view, onLeave }: { view: TableView; onLeave: () => void 
 
   // Settings menu: the language Claude writes its reasoning in.
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [chart, setChart] = useState<{ id: string | null; hand?: string } | null>(null);
+  const [coachOpen, setCoachOpen] = useState(false);
   const [voiceOn, setVoiceOn] = useState(voice.enabled);
   const settingsRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -294,6 +298,45 @@ export function Table({ view, onLeave }: { view: TableView; onLeave: () => void 
             <AnimatePresence>
               {settingsOpen && (
                 <motion.div className="settings-menu" initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }}>
+                  {me && view.assist.available && (
+                    <>
+                      <div className="section-label">Game assist</div>
+                      <div className="segmented">
+                        {[true, false].map((on) => (
+                          <button
+                            key={String(on)}
+                            className={view.assist.on === on ? 'on' : ''}
+                            onClick={async () => {
+                              const r = await api.setAssist(on);
+                              const pref = coachModelPref.get();
+                              if (on && r.ok && pref) api.setCoachModel(pref);
+                            }}
+                          >
+                            {on ? 'On' : 'Off'}
+                          </button>
+                        ))}
+                      </div>
+                      <div className="muted small">Shows the numbers for each decision (pot odds, outs, board texture) and the preflop chart, and stops your turn clock. Only when you are the only person at the table.</div>
+                      {view.assist.on && (
+                        <>
+                          <div className="section-label">Show the preflop chart</div>
+                          <div className="segmented">
+                            {(['before', 'after'] as const).map((m) => (
+                              <button key={m} className={view.assist.mode === m ? 'on' : ''} onClick={() => api.setAssistMode(m)}>
+                                {m === 'before' ? 'Before I act' : 'After I act'}
+                              </button>
+                            ))}
+                          </div>
+                          <div className="section-label">Coach model</div>
+                          <div className="coach-model">
+                            <BotModelSelect value={view.assist.coach.model} onChange={(m) => { coachModelPref.set(m); api.setCoachModel(m); }} />
+                          </div>
+                          <AssistReport report={view.assist.report} />
+                        </>
+                      )}
+                      <button className="btn small ghost" onClick={() => { setChart({ id: null }); setSettingsOpen(false); }}>📊 Preflop charts</button>
+                    </>
+                  )}
                   <div className="section-label">Players' voices</div>
                   <div className="segmented">
                     {[true, false].map((on) => (
@@ -584,7 +627,13 @@ export function Table({ view, onLeave }: { view: TableView; onLeave: () => void 
         </AnimatePresence>
       </div>
 
-      <ActionBar view={view} onBuyIn={() => setBuyInDismissed(false)} />
+      <ActionBar view={view} onBuyIn={() => setBuyInDismissed(false)} onOpenChart={(id, hand) => setChart({ id, hand })} onOpenCoach={() => setCoachOpen(true)} />
+      <AnimatePresence>
+        {coachOpen && view.assist.on && <CoachPanel coach={view.assist.coach} onClose={() => setCoachOpen(false)} />}
+      </AnimatePresence>
+      <AnimatePresence>
+        {chart && <ChartBrowser startId={chart.id} highlight={chart.hand} onClose={() => setChart(null)} />}
+      </AnimatePresence>
 
       <AnimatePresence>
         {reviewing !== null && (

@@ -309,6 +309,38 @@ io.on('connection', (socket) => {
     }),
   );
 
+  socket.on('setAssist', (opts: any, ack?: Ack) =>
+    guard(ack, () => {
+      if (!room || !playerId) throw new Error('Not in a room');
+      room.setAssist(playerId, opts?.on === true);
+      ack?.({ ok: true });
+    }),
+  );
+
+  socket.on('setAssistMode', (opts: any, ack?: Ack) =>
+    guard(ack, () => {
+      if (!room || !playerId) throw new Error('Not in a room');
+      room.setAssistMode(playerId, opts?.mode === 'after' ? 'after' : 'before');
+      ack?.({ ok: true });
+    }),
+  );
+
+  socket.on('setCoachModel', (opts: any, ack?: Ack) =>
+    guard(ack, () => {
+      if (!room || !playerId) throw new Error('Not in a room');
+      room.setCoachModel(playerId, String(opts?.model ?? ''));
+      ack?.({ ok: true });
+    }),
+  );
+
+  socket.on('askCoach', (opts: any, ack?: Ack) =>
+    guard(ack, () => {
+      if (!room || !playerId) throw new Error('Not in a room');
+      room.askCoach(playerId, typeof opts?.question === 'string' ? opts.question : undefined);
+      ack?.({ ok: true });
+    }),
+  );
+
   socket.on('pause', (opts: any, ack?: Ack) =>
     guard(ack, () => {
       if (!room || !playerId) throw new Error('Not in a room');

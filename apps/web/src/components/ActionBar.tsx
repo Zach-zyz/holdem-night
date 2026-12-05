@@ -1,16 +1,21 @@
 import { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { raiseName, type Action, type TableView } from '@poker/engine';
+import { raiseName, spotFacts, type Action, type TableView } from '@poker/engine';
 import { api } from '../net/socket';
 import { formatChips } from './Chips';
 import { ChipPile, ChipTop, breakdown, tableDenoms } from './Chip';
 import { sound } from '../sound';
+import { AssistResultStrip, PreflopHint } from './Charts';
+import { AskCoachButton } from './Coach';
 
 /**
  * Betting like at a real table: pick chips from your tray to build the stack you push forward.
  * Pot-size shortcuts fill the stack for you.
  */
-export function ActionBar({ view, onBuyIn }: { view: TableView; onBuyIn: () => void }) {
+export function ActionBar({ view, onBuyIn, onOpenChart, onOpenCoach }: { view: TableView; onBuyIn: () => void; onOpenChart?: (id: string | null, hand?: string) => void; onOpenCoach?: () => void }) {
+  const openChart = (id: string | null, hand?: string) => onOpenChart?.(id, hand);
+  const last = view.assist.on ? view.assist.last : null;
+  const lastStrip = last ? <AssistResultStrip last={last} onOpen={() => openChart(last.advice.chartId, last.advice.hand)} /> : null;
   const legal = view.legal;
   const me = view.seats[view.mySeat];
   const [placed, setPlaced] = useState<number[]>([]);
@@ -101,7 +106,7 @@ export function ActionBar({ view, onBuyIn }: { view: TableView; onBuyIn: () => v
 
   if (!me) return <div className="action-bar muted">Spectating</div>;
 
-  if (view.phase === 'complete' && view.nextVoters.includes(me.id)) return <NextHandBar view={view} />;
+  if (view.phase === 'complete' && view.nextVoters.includes(me.id)) return <NextHandBar view={view} extra={lastStrip} />;
 
   if (me.stack === 0 && (!me.inHand || me.folded) && view.format === 'knockout') {
     const place = view.places[me.id];
@@ -127,6 +132,7 @@ export function ActionBar({ view, onBuyIn }: { view: TableView; onBuyIn: () => v
     else if (me.folded) msg = actor ? `You folded — ${actor.name} to act` : 'You folded';
     else if (actor) msg = actor.isBot ? `${actor.name} is thinking…` : `Waiting for ${actor.name}…`;
     else if (view.phase !== 'idle') msg = 'Dealing…';
+    if (lastStrip) return <div className="action-bar muted with-result">{lastStrip}<span>{msg}</span></div>;
     return <div className="action-bar muted">{msg}</div>;
   }
 
@@ -136,6 +142,11 @@ export function ActionBar({ view, onBuyIn }: { view: TableView; onBuyIn: () => v
 
   return (
     <div className="action-bar active">
+      {view.assist.on && view.assist.preflop && (
+        <PreflopHint advice={view.assist.preflop} onOpen={() => openChart(view.assist.preflop!.chartId, view.assist.preflop!.hand)} />
+      )}
+      {view.assist.on && <AssistFacts view={view} />}
+      {view.assist.on && <AskCoachButton coach={view.assist.coach} onOpen={() => onOpenCoach?.()} />}
       {canPush && (
         <div className="bet-builder">
           <div className="tray" role="group" aria-label="Your chips">
@@ -205,8 +216,42 @@ export function ActionBar({ view, onBuyIn }: { view: TableView; onBuyIn: () => v
   );
 }
 
+const pct = (x: number) => `${Math.round(x * 100)}%`;
+
+/** Game assist: exact numbers for this decision, computed in code. */
+function AssistFacts({ view }: { view: TableView }) {
+  const me = view.seats[view.mySeat]!;
+  const f = useMemo(
+    () => spotFacts({ hole: me.cards.filter((c): c is string => !!c), board: view.board, pot: view.totalPot, toCall: view.legal?.callAmount ?? 0, stack: me.stack }),
+    [me.cards, me.stack, view.board, view.totalPot, view.legal?.callAmount],
+  );
+  const bb = view.bigBlind;
+  return (
+    <div className="assist-facts" aria-label="Game assist">
+      <span className="fact" title="The share of the final pot you put in by calling: the equity a call needs to break even.">
+        {f.requiredEquity === null ? <>No bet to call</> : <>Pot odds <b>{formatChips(f.toCall)}</b> into <b>{formatChips(f.pot)}</b> · need <b>{pct(f.requiredEquity)}</b></>}
+      </span>
+      <span className="fact" title="Stack-to-pot ratio: chips you'd have behind after calling, divided by the pot. Low means commit; high means play carefully.">
+        SPR <b>{f.spr >= 10 ? Math.round(f.spr) : f.spr.toFixed(1)}</b>
+        {f.street === 'preflop' && <> · <b>{Math.round(me.stack / bb)}</b>bb deep</>}
+      </span>
+      {f.texture && (
+        <span className={`fact texture ${f.texture.wetness}`} title="How many strong draws this board allows.">
+          Board <b>{f.texture.wetness}</b> · {f.texture.tags.join(', ')}
+        </span>
+      )}
+      {f.hand && <span className="fact">You have <b>{f.hand.name}</b></span>}
+      {f.draws.length > 0 && (
+        <span className="fact" title="Unseen cards that give you a straight or better using your hole cards. Chance by the river by the rule of 2 and 4.">
+          {f.draws.map((d) => `${d.name} (${d.outs})`).join(' + ')} · <b>{f.outs}</b> outs ≈ <b>{pct(f.hitChance ?? 0)}</b>{f.street === 'flop' ? ' by the river' : ' on the river'}
+        </span>
+      )}
+    </div>
+  );
+}
+
 /** Between hands: the player decides when the next one is dealt. */
-export function NextHandBar({ view }: { view: TableView }) {
+export function NextHandBar({ view, extra }: { view: TableView; extra?: React.ReactNode }) {
   const me = view.seats[view.mySeat]!;
   const ready = view.nextReady.includes(me.id);
   const [now, setNow] = useState(Date.now());
@@ -235,6 +280,7 @@ export function NextHandBar({ view }: { view: TableView }) {
   const secs = view.nextDeadline !== null ? Math.max(0, Math.ceil((view.nextDeadline - now) / 1000)) : null;
   return (
     <div className="action-bar next-bar">
+      {extra}
       {ready ? (
         <span className="muted">
           Ready ✓ {waitingOn.length > 0 && <>Waiting for <b>{waitingOn.join(', ')}</b></>}

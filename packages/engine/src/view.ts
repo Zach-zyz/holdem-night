@@ -1,4 +1,58 @@
 import { Card } from './cards';
+import type { PreflopAdvice } from './preflop';
+
+export interface AssistView {
+  available: boolean;
+  on: boolean;
+  /** Show the preflop chart before you act, or only check your play after. */
+  mode: 'before' | 'after';
+  /** The chart's play for your hand, while it's your turn preflop (before mode only). */
+  preflop: PreflopAdvice | null;
+  /** Your last preflop decision this hand, against the chart. */
+  last: AssistResult | null;
+  /** The coach's conversation about your current (or last) decision. */
+  coach: CoachView;
+  /** Preflop decisions this game that had a chart. */
+  report: { decisions: number; inLine: number; leaks: { text: string; count: number }[] };
+}
+
+export interface CoachCard {
+  action: 'fold' | 'check' | 'call' | 'bet' | 'raise' | 'all-in';
+  amount: number;
+  headline: string;
+}
+
+export interface CoachMessage {
+  from: 'you' | 'coach';
+  text: string;
+  /** The coach's recommendation, on its first answer. */
+  card?: CoachCard;
+  /** Numbers the coach asked the code for while answering. */
+  computed?: string[];
+}
+
+export interface CoachView {
+  /** The coach can be asked (Claude reachable, logged in on the public site, under the daily limit). */
+  available: boolean;
+  reason?: string;
+  /** The conversation is about the decision in front of you now. */
+  current: boolean;
+  status: 'idle' | 'thinking' | 'ready' | 'error';
+  error?: string;
+  messages: CoachMessage[];
+  questionsLeft: number;
+  /** Street the conversation is about. */
+  street?: string;
+  /** The Claude model the coach uses. */
+  model: string;
+}
+
+export interface AssistResult {
+  handNumber: number;
+  advice: PreflopAdvice;
+  played: 'fold' | 'check' | 'call' | 'raise';
+  inLine: boolean;
+}
 import { HoldemGame, HandResult, LegalActions, Phase } from './game';
 
 export type Difficulty = 'easy' | 'medium' | 'hard' | 'llm';
@@ -119,6 +173,8 @@ export interface RoomExtra {
   claudeModel: string;
   /** Set while the game is paused: who paused it and when. */
   paused: { by: string; at: number } | null;
+  /** The viewer's game assist: available only when they're the only human seated. */
+  assist: AssistView;
   /** Cash table (rebuys allowed; broke bots buy back in) or knockout (broke players are out). */
   format: GameFormat;
   /** Knockout: places of players already out, by id. */

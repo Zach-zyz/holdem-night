@@ -7,6 +7,13 @@ export const claudeModelPref = {
   set: (m: string) => localStorage.setItem(KEY, m),
 };
 
+const COACH_KEY = 'poker.coachModel';
+/** The player's preferred model for the coach, remembered between games. */
+export const coachModelPref = {
+  get: (): string | null => localStorage.getItem(COACH_KEY),
+  set: (m: string) => localStorage.setItem(COACH_KEY, m),
+};
+
 /** Which Claude model the Claude bots use. */
 export function ModelPicker({ value, onChange, disabled }: { value: string; onChange: (m: string) => void; disabled?: boolean }) {
   const current = CLAUDE_MODELS.find((m) => m.id === value);

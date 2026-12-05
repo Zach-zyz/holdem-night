@@ -4,3 +4,5 @@ dist
 .DS_Store
 .claude/settings.local.json
 data/
+# Generated engine tables (not the server's local database)
+!packages/engine/src/data/

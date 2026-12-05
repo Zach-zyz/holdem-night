@@ -43,6 +43,10 @@ export const api = {
   setClaudeModel: (model: string) => call('setClaudeModel', { model }),
   setBotModel: (botId: string, model: string) => call('setBotModel', { botId, model }),
   pause: (paused: boolean) => call('pause', { paused }),
+  setAssist: (on: boolean) => call('setAssist', { on }),
+  setAssistMode: (mode: 'before' | 'after') => call('setAssistMode', { mode }),
+  askCoach: (question?: string) => call('askCoach', { question }),
+  setCoachModel: (model: string) => call('setCoachModel', { model }),
   leave: () => call('leaveRoom'),
 };
 

@@ -1,8 +1,9 @@
 import { randomInt, randomUUID } from 'node:crypto';
 import type { Server } from 'socket.io';
-import { HoldemGame, buildView, claudeModel, DEFAULT_CLAUDE_MODEL, type Action, type Difficulty, type HandReview, type SummaryRow, type TableView, type GameFormat } from '@poker/engine';
+import { HoldemGame, buildView, claudeModel, DEFAULT_CLAUDE_MODEL, judgePreflop, preflopAdvice, type Action, type AssistResult, type AssistView, type CoachMessage, type CoachView, type PreflopAdvice, type Difficulty, type HandReview, type SummaryRow, type TableView, type GameFormat } from '@poker/engine';
 import { bots, llmAvailable } from './bots';
 import { positionNames } from './bots/prompt';
+import { COACH_MAX_QUESTIONS, coachAsker, coachDailyLimit, coachSpot, coachUsed, consult, countCoachUse, preflopActions, type CoachSpot } from './coach';
 import type { OpponentProfile, ReasoningLang } from './bots/types';
 import { nextTilt, randomPersona, reveal, type Persona } from './bots/persona';
 import { claudeRebuy, ruleRebuy, type RebuyDecision } from './bots/rebuy';
@@ -50,6 +51,18 @@ interface Member {
   notes?: Map<string, string[]>;
   /** Set when the player is logged in to an account. */
   account?: MemberAccount;
+  /** Game assist is on: study help and no turn clock (only while they're the only human seated). */
+  assist?: boolean;
+  /** Show the preflop chart before acting (default), or only after. */
+  assistMode?: 'before' | 'after';
+  /** The last preflop decision checked against the chart. */
+  assistLast?: AssistResult;
+  /** Preflop decisions checked against a chart this game, and the leaks found. */
+  assistReport?: { decisions: number; inLine: number; leaks: Map<string, number> };
+  /** The Claude model this player's coach uses (default: the table's Claude model). */
+  coachModel?: string;
+  /** The coach's conversation about one decision. */
+  coach?: { key: string; street: string; spot: CoachSpot; messages: CoachMessage[]; status: 'thinking' | 'ready' | 'error'; error?: string; asked: number };
 }
 
 export interface MemberAccount {
@@ -197,7 +210,176 @@ export class Room {
     if (this.started && this.mode === 'ai') throw new Error('Game already started');
     const m: Member = { id, name: cleanName(name), socketId, isBot: false, connected: true, chat: null, stats: newStats(), account };
     this.seatMember(m);
+    // With another person at the table, the game assist is off for everyone.
+    if (!this.assistAllowed()) for (const o of this.members.values()) o.assist = false;
     return m;
+  }
+
+  // ───────────── Game assist ─────────────
+
+  /** The assist is only for practice: when exactly one human is seated, the rest are bots. */
+  assistAllowed() {
+    return [...this.members.values()].filter((m) => !m.isBot).length === 1;
+  }
+
+  setAssist(id: string, on: boolean) {
+    const m = this.members.get(id);
+    if (!m || m.isBot) throw new Error('Not seated');
+    if (on && !this.assistAllowed()) throw new Error('Game assist is only available when you are the only player at the table');
+    m.assist = on;
+    this.schedule(); // the turn clock stops (or starts afresh)
+  }
+
+  setAssistMode(id: string, mode: 'before' | 'after') {
+    const m = this.members.get(id);
+    if (!m || m.isBot) throw new Error('Not seated');
+    m.assistMode = mode;
+    this.broadcast();
+  }
+
+  /** The preflop chart's play for this seat, when it's their turn before the flop. */
+  private preflopAdviceFor(seat: number): PreflopAdvice | null {
+    const g = this.game;
+    const log = this.current;
+    const p = g.seats[seat];
+    if (!log || !p || g.phase !== 'preflop' || g.toAct !== seat || p.hole.length < 2 || log.handNumber !== g.handNumber) return null;
+    const actions = preflopActions(log, g.config.bigBlind);
+    try {
+      return preflopAdvice({
+        hero: seat,
+        hole: p.hole,
+        fromButton: log.players.map((x) => x.seat),
+        actions,
+        stacks: Object.fromEntries(log.players.map((x) => [x.seat, x.startStack])),
+        bigBlind: g.config.bigBlind,
+      });
+    } catch {
+      return null;
+    }
+  }
+
+  /** The decision in front of this player right now, if it's their turn. */
+  private decisionKey(seat: number): string | null {
+    const g = this.game;
+    return seat >= 0 && g.toAct === seat && g.legalActions(seat) ? `${g.handNumber}:${this.actionCount}` : null;
+  }
+
+  /** Why this player can't ask the coach, or null if they can. */
+  private coachBlocked(m: Member): string | null {
+    if (!m.assist || !this.assistAllowed()) return 'Turn on the game assist to use the coach.';
+    if (process.env.PUBLIC_MODE === '1') {
+      if (!m.account) return 'Log in to use the coach.';
+      if (coachUsed(m.account.userId) >= coachDailyLimit()) return `You've used today's ${coachDailyLimit()} coach answers. Back tomorrow!`;
+    }
+    return null;
+  }
+
+  /**
+   * Ask the coach about your decision (no question), or a follow-up question about the last answer.
+   * The answer arrives with a later broadcast.
+   */
+  askCoach(id: string, question?: string) {
+    const m = this.members.get(id);
+    if (!m || m.isBot) throw new Error('Not seated');
+    const blocked = this.coachBlocked(m);
+    if (blocked) throw new Error(blocked);
+    const q = question?.trim().slice(0, 500) || null;
+    let session = m.coach;
+    if (!q) {
+      const seat = this.game.seatOf(id);
+      const key = this.decisionKey(seat);
+      if (!key) throw new Error('The coach answers when it’s your turn to act.');
+      if (session && session.key === key && session.status !== 'error') return; // same spot: keep the answer we have
+      const log = this.current;
+      const spot = log ? coachSpot(this.game, seat, log, (pid) => this.members.get(pid)?.hud, (pid) => this.showdownsOf(pid)) : null;
+      if (!spot) throw new Error('Nothing to ask about yet.');
+      session = m.coach = { key, street: this.game.phase, spot, messages: [], status: 'thinking', asked: 0 };
+    } else {
+      if (!session || !session.messages.some((x) => x.from === 'coach')) throw new Error('Ask the coach about your hand first.');
+      if (session.status === 'thinking') throw new Error('The coach is still answering.');
+      if (session.asked >= COACH_MAX_QUESTIONS) throw new Error(`That's ${COACH_MAX_QUESTIONS} questions on this decision. Ask again on your next one.`);
+      session.asked++;
+      session.messages.push({ from: 'you', text: q });
+      session.status = 'thinking';
+    }
+    const ask = coachAsker(session.spot, m.coachModel ?? this.settings.claudeModel);
+    if ('unavailable' in ask) {
+      session.status = 'error';
+      session.error = ask.unavailable;
+      this.broadcast();
+      return;
+    }
+    const s = session;
+    const history = q ? s.messages.slice(0, -1) : [];
+    if (m.account && process.env.PUBLIC_MODE === '1') countCoachUse(m.account.userId);
+    this.broadcast();
+    consult(s.spot, history, q, this.settings.reasoningLang, ask)
+      .then((msg) => {
+        s.messages.push(msg);
+        s.status = 'ready';
+        s.error = undefined;
+      })
+      .catch((err) => {
+        console.warn('[coach]', (err as Error).message);
+        s.status = 'error';
+        s.error = /timed out/i.test((err as Error).message) ? 'The coach took too long. Try again.' : 'The coach couldn’t answer. Try again.';
+        if (q) s.asked--; // a failed question doesn't count
+      })
+      .finally(() => {
+        if (m.coach === s && !this.closed) this.broadcast();
+      });
+  }
+
+  /** The last few hands a player showed down this game, as everyone at the table saw them. */
+  private showdownsOf(id: string): string[] {
+    const out: string[] = [];
+    for (const log of [...this.logs.values()].reverse()) {
+      const seat = log.players.find((p) => p.id === id)?.seat;
+      const shown = seat === undefined ? null : log.shown.find((x) => x.seat === seat);
+      if (!shown) continue;
+      out.push(`hand #${log.handNumber}: ${shown.hole.join(' ')} (${shown.handName}) on ${log.board.join(' ')}`);
+      if (out.length >= 3) break;
+    }
+    return out;
+  }
+
+  private coachView(m: Member | undefined, seat: number): CoachView {
+    const c = m?.coach;
+    const blocked = m ? this.coachBlocked(m) : 'Not seated';
+    const key = this.decisionKey(seat);
+    return {
+      available: !blocked,
+      reason: blocked ?? undefined,
+      current: !!c && c.key === key,
+      status: c ? c.status : 'idle',
+      error: c?.error,
+      messages: c?.messages ?? [],
+      questionsLeft: c ? COACH_MAX_QUESTIONS - c.asked : COACH_MAX_QUESTIONS,
+      street: c?.street,
+      model: m?.coachModel ?? this.settings.claudeModel,
+    };
+  }
+
+  private assistView(id: string | undefined): AssistView {
+    const m = id ? this.members.get(id) : undefined;
+    const on = !!(m?.assist && this.assistAllowed());
+    const mode = m?.assistMode ?? 'before';
+    const seat = id ? this.game.seatOf(id) : -1;
+    const r = m?.assistReport;
+    const last = m?.assistLast && m.assistLast.handNumber === this.game.handNumber ? m.assistLast : null;
+    return {
+      available: this.assistAllowed(),
+      on,
+      mode,
+      preflop: on && mode === 'before' && seat >= 0 ? this.preflopAdviceFor(seat) : null,
+      last: on ? last : null,
+      coach: this.coachView(m, seat),
+      report: {
+        decisions: r?.decisions ?? 0,
+        inLine: r?.inLine ?? 0,
+        leaks: r ? [...r.leaks].sort((a, b) => b[1] - a[1]).map(([text, count]) => ({ text, count })) : [],
+      },
+    };
   }
 
   addBot(difficulty: Difficulty, model?: string) {
@@ -254,6 +436,16 @@ export class Room {
   }
 
   /** One Claude bot's model; applies from its next decision. */
+  /** Which Claude model a player's coach uses; only theirs, the bots keep their own. */
+  setCoachModel(id: string, model: string) {
+    const m = claudeModel(model);
+    if (!m) throw new Error('Unknown model');
+    const me = this.members.get(id);
+    if (!me || me.isBot) throw new Error('Not seated');
+    me.coachModel = m;
+    this.broadcast();
+  }
+
   setBotModel(botId: string, model: string) {
     const m = claudeModel(model);
     if (!m) throw new Error('Unknown model');
@@ -530,7 +722,24 @@ export class Room {
     const seat = this.game.seatOf(id);
     if (seat < 0) throw new Error('Not seated');
     if (this.paused) throw new Error('The game is paused');
+    const m = this.members.get(id);
+    const advice = m?.assist && this.assistAllowed() ? this.preflopAdviceFor(seat) : null;
+    const handNumber = this.game.handNumber;
+    const facing = this.game.currentBet > (this.game.seats[seat]?.bet ?? 0);
     this.applyAction(seat, action);
+    if (m && advice) {
+      // Check the decision against the chart (all-in calls count as calls).
+      const played = action.type === 'raise' ? 'raise' : action.type === 'call' ? (facing ? 'call' : 'check') : action.type;
+      const verdict = judgePreflop(advice, played);
+      m.assistLast = { handNumber, advice, played, inLine: verdict?.inLine ?? true };
+      if (verdict) {
+        const r = (m.assistReport ??= { decisions: 0, inLine: 0, leaks: new Map() });
+        r.decisions++;
+        if (verdict.inLine) r.inLine++;
+        else if (verdict.leak) r.leaks.set(verdict.leak, (r.leaks.get(verdict.leak) ?? 0) + 1);
+      }
+      this.broadcast();
+    }
   }
 
   private applyAction(seat: number, action: Action, thought?: { text: string; fallback?: boolean; note?: string }) {
@@ -1070,6 +1279,11 @@ export class Room {
           later(wait, move);
         });
       } else {
+        // With the game assist on, a connected player has all the time they need.
+        if (m?.assist && m.connected && this.assistAllowed()) {
+          this.broadcast();
+          return;
+        }
         // Disconnected players get a short clock; connected ones the full turn.
         const secs = m && !m.connected ? 5 : TURN_SECONDS;
         this.turnDeadline = prevDeadline ?? Date.now() + secs * 1000;
@@ -1113,6 +1327,7 @@ export class Room {
         reasoningLang: this.settings.reasoningLang,
         claudeModel: this.settings.claudeModel,
         paused: this.paused,
+        assist: this.assistView(id ?? undefined),
         format: this.settings.format,
         places: Object.fromEntries([...this.ledger.values()].flatMap((l) => (l.place ? [[l.id, l.place]] : []))),
         runChoice:
@@ -1134,7 +1349,11 @@ export class Room {
     }
   }
 
+  /** Set once the room is thrown away, so late answers don't broadcast. */
+  private closed = false;
+
   dispose() {
+    this.closed = true;
     if (this.timer) clearTimeout(this.timer);
     this.version++;
     for (const m of this.members.values()) if (m.disconnectTimer) clearTimeout(m.disconnectTimer);

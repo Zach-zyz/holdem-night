@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import type { SummaryRow, TableView } from '@poker/engine';
+import { AssistReport } from '../components/Charts';
 import { formatChips } from '../components/Chips';
 import { HandReview } from '../components/HandReview';
 
@@ -109,6 +110,13 @@ export function Summary({ view, onLeave, onPlayAgain }: { view: TableView; onLea
             </motion.div>
           ))}
         </div>
+
+        {view.assist.report.decisions > 0 && (
+          <div className="summary-reviews">
+            <div className="section-label">📊 Game assist</div>
+            <AssistReport report={view.assist.report} />
+          </div>
+        )}
 
         {view.reviewHands.length > 0 && (
           <div className="summary-reviews">
